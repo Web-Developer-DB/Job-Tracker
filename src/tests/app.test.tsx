@@ -31,9 +31,10 @@ const renderApp = () =>
 
 const createApplication = (patch: Partial<JobApplication> = {}): JobApplication => ({
   id: 'app-1',
-  status: 'Entwurf',
+  status: 'Beworben',
   company: 'Acme',
   position: 'Engineer',
+  sentDate: '2024-12-31',
   createdAt: '2025-01-10T10:00:00.000Z',
   updatedAt: '2025-01-10T10:00:00.000Z',
   ...patch
@@ -232,6 +233,54 @@ describe('App', () => {
     expect(store.deleteApplication).not.toHaveBeenCalled();
   });
 
+  it('stages missing dates separately, allows cancelling, then confirms counts before replacing', async () => {
+    const store = createStoreSlice();
+    store.applications = [createApplication()];
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    mockUseAppStore.mockReturnValue(store);
+    const { container } = renderApp();
+    const file = new File([JSON.stringify({
+      settings: {},
+      applications: [
+        { id: 'one', status: 'Entwurf', contact: 'Frau Maier' },
+        { id: 'two', status: 'Interview', createdAt: '2025-01-03' },
+        { id: 'three', status: 'Beworben', createdAt: 'invalid' }
+      ],
+      tasks: [{ id: 't', title: 'Rückruf', applicationId: 'one' }]
+    })], 'legacy.json');
+    const upload = () => fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } });
+    upload();
+    const first = within(await screen.findByRole('dialog'));
+    expect(first.getAllByLabelText(/Bewerbung [13]/)).toHaveLength(2);
+    expect(first.queryByText(/Bewerbung 2/)).toBeNull();
+    fireEvent.click(first.getByText('Abbrechen'));
+    expect(store.importBackup).not.toHaveBeenCalled();
+    expect(store.applications[0].company).toBe('Acme');
+
+    upload();
+    const dialog = within(await screen.findByRole('dialog'));
+    const next = dialog.getByText('Weiter zur Bestätigung');
+    fireEvent.change(dialog.getByLabelText(/Frau Maier/), { target: { value: '2025-01-02' } });
+    fireEvent.click(next);
+    expect(dialog.getByRole('alert')).toHaveTextContent(/gültiges Datum/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(store.importBackup).not.toHaveBeenCalled();
+
+    fireEvent.change(dialog.getByLabelText(/Bewerbung 3/), { target: { value: '2025-01-04' } });
+    fireEvent.click(next);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('3 Bewerbungen und 1 Aufgabe'));
+    expect(store.importBackup).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(next);
+    expect(await screen.findByText('Backup importiert')).toBeInTheDocument();
+    expect(store.importBackup).toHaveBeenCalledOnce();
+    expect(store.importBackup.mock.calls[0][0].applications).toMatchObject([
+      { id: 'one', status: 'Beworben', sentDate: '2025-01-02' },
+      { id: 'two', sentDate: '2025-01-03' },
+      { id: 'three', sentDate: '2025-01-04' }
+    ]);
+  });
+
   it('refreshes follow-ups at local midnight without editing any data', () => {
     vi.useFakeTimers();
     try {
@@ -249,13 +298,14 @@ describe('App', () => {
     }
   });
 
-  it('shows all six status categories and includes drafts in the chart', () => {
+  it('shows the five application statuses without drafts in the chart', () => {
     const store = createStoreSlice();
     store.applications = [createApplication()];
     mockUseAppStore.mockReturnValue(store);
     renderApp();
     const insights = within(screen.getByRole('complementary', { name: 'Insights' }));
-    expect(insights.getByText('Entwurf')).toBeInTheDocument();
+    expect(insights.queryByText('Entwurf')).not.toBeInTheDocument();
+    expect(insights.getByText('Beworben')).toBeInTheDocument();
     expect(insights.getByText('Zurückgezogen')).toBeInTheDocument();
     expect(insights.getByRole('img', { name: 'Statusverteilung als Diagramm' }).style.background).toMatch(/0deg 360deg/);
   });

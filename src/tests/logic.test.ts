@@ -24,7 +24,7 @@ const baseDate = new Date('2025-01-01T10:00:00.000Z');
 
 describe('application CRUD', () => {
   it('adds, updates, and deletes applications', () => {
-    const app = createApplication({ company: 'Acme', position: 'Engineer' }, baseDate);
+    const app = createApplication({ sentDate: '2025-01-01', company: 'Acme', position: 'Engineer' }, baseDate);
     const added = addApplication([], app);
     expect(added).toHaveLength(1);
 
@@ -36,32 +36,32 @@ describe('application CRUD', () => {
   });
 
   it('records status history when status changes', () => {
-    const app = createApplication({ company: 'Nova' }, baseDate);
+    const app = createApplication({ sentDate: '2025-01-01', company: 'Nova' }, baseDate);
     const updated = changeStatus([app], app.id, 'Interview', baseDate);
     expect(updated[0].status).toBe('Interview');
     expect(updated[0].history?.length).toBe(1);
   });
 
   it('clears follow-up when moving to a terminal status', () => {
-    const app = createApplication({ company: 'Nova', followUpDate: '2025-01-20' }, baseDate);
+    const app = createApplication({ sentDate: '2025-01-01', company: 'Nova', followUpDate: '2025-01-20' }, baseDate);
     const updated = changeStatus([app], app.id, 'Abgelehnt', baseDate);
     expect(updated[0].followUpDate).toBeUndefined();
   });
 
   it('creates automatic follow-up when changing to Beworben', () => {
-    const app = createApplication({ company: 'Nova', followUpDate: undefined }, baseDate);
+    const app = createApplication({ sentDate: '2025-01-01', company: 'Nova', status: 'Abgelehnt' }, baseDate);
     const updated = changeStatus([app], app.id, 'Beworben', baseDate);
     expect(updated[0].followUpDate).toBe('2025-01-08');
   });
 
   it('clears follow-up when editing an application to a terminal status', () => {
-    const app = createApplication({ company: 'Nova', followUpDate: '2025-01-20' }, baseDate);
+    const app = createApplication({ sentDate: '2025-01-01', company: 'Nova', followUpDate: '2025-01-20' }, baseDate);
     const updated = updateApplication([app], app.id, { status: 'Abgelehnt' }, baseDate);
     expect(updated[0].followUpDate).toBeUndefined();
   });
 
   it('records status history when editing the status through a full update', () => {
-    const app = createApplication({ company: 'Nova', status: 'Beworben' }, baseDate);
+    const app = createApplication({ sentDate: '2025-01-01', company: 'Nova', status: 'Beworben' }, baseDate);
     const updated = updateApplication([app], app.id, { status: 'Interview' }, baseDate);
     expect(updated[0].history).toEqual([{ status: 'Interview', date: baseDate.toISOString() }]);
     expect(updated[0].followUpDate).toBe('2025-01-04');
@@ -104,7 +104,7 @@ describe('follow-up logic', () => {
   });
 
   it('returns null for statuses without automatic follow-up', () => {
-    expect(calculateFollowUpDate('Entwurf', baseDate)).toBeNull();
+    expect(calculateFollowUpDate('Zurückgezogen', baseDate)).toBeNull();
     expect(calculateFollowUpDate('Abgelehnt', baseDate)).toBeNull();
   });
 });
@@ -112,8 +112,8 @@ describe('follow-up logic', () => {
 describe('filtering and sorting', () => {
   it('filters by status and search term', () => {
     const apps = [
-      createApplication({ company: 'Alpha', status: 'Beworben' }, baseDate),
-      createApplication({ company: 'Beta', status: 'Interview' }, baseDate)
+      createApplication({ sentDate: '2025-01-01', company: 'Alpha', status: 'Beworben' }, baseDate),
+      createApplication({ sentDate: '2025-01-01', company: 'Beta', status: 'Interview' }, baseDate)
     ];
     const filtered = filterApplications(apps, {
       status: 'Beworben',
@@ -125,7 +125,7 @@ describe('filtering and sorting', () => {
   });
 
   it('ignores leading/trailing spaces in search', () => {
-    const apps = [createApplication({ company: 'Alpha', status: 'Beworben' }, baseDate)];
+    const apps = [createApplication({ sentDate: '2025-01-01', company: 'Alpha', status: 'Beworben' }, baseDate)];
     const filtered = filterApplications(apps, {
       status: 'Alle',
       range: 'all',
@@ -136,8 +136,8 @@ describe('filtering and sorting', () => {
 
   it('sorts by follow-up date', () => {
     const apps = [
-      createApplication({ company: 'Alpha', followUpDate: '2025-01-20' }, baseDate),
-      createApplication({ company: 'Beta', followUpDate: '2025-01-05' }, baseDate)
+      createApplication({ sentDate: '2025-01-01', company: 'Alpha', followUpDate: '2025-01-20' }, baseDate),
+      createApplication({ sentDate: '2025-01-01', company: 'Beta', followUpDate: '2025-01-05' }, baseDate)
     ];
     const sorted = sortApplications(apps, 'followUp');
     expect(sorted[0].company).toBe('Beta');
@@ -146,8 +146,8 @@ describe('filtering and sorting', () => {
   it('filters by range (last 7 days)', () => {
     const now = new Date('2025-01-20T00:00:00Z');
     const apps = [
-      createApplication({ company: 'Recent' }, new Date('2025-01-17T00:00:00Z')),
-      createApplication({ company: 'Old' }, new Date('2025-01-01T00:00:00Z'))
+      createApplication({ sentDate: '2025-01-17', company: 'Recent' }, new Date('2025-01-17T00:00:00Z')),
+      createApplication({ sentDate: '2025-01-01', company: 'Old' }, new Date('2025-01-01T00:00:00Z'))
     ];
     const filtered = filterApplications(
       apps,
@@ -164,20 +164,20 @@ describe('filtering and sorting', () => {
 
   it('sorts by status order', () => {
     const apps = [
-      createApplication({ company: 'B', status: 'Interview' }, baseDate),
-      createApplication({ company: 'A', status: 'Entwurf' }, baseDate),
-      createApplication({ company: 'C', status: 'Angebot' }, baseDate)
+      createApplication({ sentDate: '2025-01-01', company: 'B', status: 'Interview' }, baseDate),
+      createApplication({ sentDate: '2025-01-01', company: 'A', status: 'Beworben' }, baseDate),
+      createApplication({ sentDate: '2025-01-01', company: 'C', status: 'Angebot' }, baseDate)
     ];
     const sorted = sortApplications(apps, 'status');
-    expect(sorted.map((item) => item.status)).toEqual(['Entwurf', 'Interview', 'Angebot']);
+    expect(sorted.map((item) => item.status)).toEqual(['Beworben', 'Interview', 'Angebot']);
   });
 });
 
 describe('dashboard stats', () => {
   it('builds totals and monthly series', () => {
     const apps = [
-      createApplication({ status: 'Beworben' }, new Date('2024-12-01T00:00:00Z')),
-      createApplication({ status: 'Interview' }, new Date('2025-01-15T00:00:00Z'))
+      createApplication({ sentDate: '2024-12-01', status: 'Beworben' }, new Date('2024-12-01T00:00:00Z')),
+      createApplication({ sentDate: '2025-01-15', status: 'Interview' }, new Date('2025-01-15T00:00:00Z'))
     ];
     const stats = getDashboardStats(apps, new Date('2025-01-20T00:00:00Z'));
     expect(stats.total).toBe(2);
@@ -187,9 +187,9 @@ describe('dashboard stats', () => {
 
   it('excludes terminal applications from due follow-ups', () => {
     const apps = [
-      createApplication({ status: 'Abgelehnt', followUpDate: '2025-01-10' }, baseDate),
-      createApplication({ status: 'Zurückgezogen', followUpDate: '2025-01-10' }, baseDate),
-      createApplication({ status: 'Beworben', followUpDate: '2025-01-10' }, baseDate)
+      createApplication({ sentDate: '2025-01-01', status: 'Abgelehnt', followUpDate: '2025-01-10' }, baseDate),
+      createApplication({ sentDate: '2025-01-01', status: 'Zurückgezogen', followUpDate: '2025-01-10' }, baseDate),
+      createApplication({ sentDate: '2025-01-01', status: 'Beworben', followUpDate: '2025-01-10' }, baseDate)
     ];
 
     const stats = getDashboardStats(apps, new Date('2025-01-20T00:00:00Z'));
@@ -201,14 +201,14 @@ describe('dashboard stats', () => {
 
 describe('backup and restore', () => {
   it('builds and restores backup payloads', () => {
-    const app = createApplication({ company: 'Gamma' }, baseDate);
+    const app = createApplication({ sentDate: '2025-01-01', company: 'Gamma' }, baseDate);
     const task = createTask({ applicationId: app.id, title: 'Call' }, baseDate);
     const state: AppState = {
       applications: [app],
       tasks: [task],
       settings: {
         theme: 'dark',
-        sort: 'createdAt',
+        sort: 'sentDate',
         filterStatus: 'Alle',
         filterRange: 'all',
         search: '',
@@ -232,11 +232,11 @@ describe('backup and restore', () => {
 
   it('restores raw app-state JSON backups from older exports', () => {
     const rawState: AppState = {
-      applications: [createApplication({ id: 'app-raw', company: 'Raw Backup GmbH' }, baseDate)],
+      applications: [createApplication({ sentDate: '2025-01-01', id: 'app-raw', company: 'Raw Backup GmbH' }, baseDate)],
       tasks: [createTask({ id: 'task-raw', applicationId: 'app-raw', title: 'Nachfassen' }, baseDate)],
       settings: {
         theme: 'dark',
-        sort: 'createdAt',
+        sort: 'sentDate',
         filterStatus: 'Alle',
         filterRange: 'all',
         search: '',
@@ -354,7 +354,7 @@ describe('backup and restore', () => {
       version: '1.0',
       createdAt: baseDate.toISOString(),
       data: {
-        applications: [createApplication({ id: 'app-1' }, baseDate)],
+        applications: [createApplication({ sentDate: '2025-01-01', id: 'app-1' }, baseDate)],
         tasks: [
           {
             id: 'duplicate-task',
@@ -382,5 +382,90 @@ describe('backup and restore', () => {
     expect(restored.tasks).toHaveLength(2);
     expect(new Set(restored.tasks.map((task) => task.id)).size).toBe(2);
     expect(restored.tasks.map((task) => task.title)).toEqual(['Erste Aufgabe', 'Zweite Aufgabe']);
+  });
+});
+
+describe('sent date and follow-up lifecycle', () => {
+  const monday = new Date(2027, 1, 1, 12);
+  const filters = { status: 'Alle', range: '7d', search: '' } as const;
+
+  it('counts Sunday in January, then moves all views on correction without changing createdAt', () => {
+    const app = createApplication({ sentDate: '2027-01-31' }, monday);
+    expect(app).toMatchObject({ status: 'Beworben', followUpDate: '2027-02-07', followUpMode: 'auto' });
+    const stats = getDashboardStats([app], monday);
+    expect(stats).toMatchObject({ thisWeek: 0, thisMonth: 0 });
+    expect(stats.lastSixMonths.slice(-2)).toEqual([{ label: 'Jan', count: 1 }, { label: 'Feb', count: 0 }]);
+    const [corrected] = updateApplication([app], app.id, { sentDate: '2027-02-01' }, monday);
+    expect(corrected).toMatchObject({ createdAt: monday.toISOString(), followUpDate: '2027-02-08' });
+    expect(getDashboardStats([corrected], monday)).toMatchObject({ thisWeek: 1, thisMonth: 1 });
+    const backdated = createApplication({ sentDate: '2027-01-25' }, monday);
+    expect(sortApplications([backdated, app, corrected], 'sentDate')).toEqual([corrected, app, backdated]);
+    expect(filterApplications([backdated, app, corrected], filters, monday)).toEqual([app, corrected]);
+  });
+
+  it('only suggests dates from today onwards and keeps an overdue saved suggestion', () => {
+    const today = new Date(2027, 2, 9, 23, 55);
+    const later = new Date(2027, 2, 13);
+    const app = createApplication({ sentDate: '2027-03-02' }, today);
+    expect(app.followUpDate).toBe('2027-03-09');
+    expect(createApplication({ sentDate: '2027-03-02' }, later).followUpDate).toBeUndefined();
+    const [edited] = updateApplication([app], app.id, { company: 'Test' }, later);
+    expect(edited.followUpDate).toBe('2027-03-09');
+    expect(getDashboardStats([edited], later).followUpsDue).toEqual([edited]);
+    const [reopened] = changeStatus([{ ...app, status: 'Abgelehnt', followUpDate: undefined }], app.id, 'Beworben', later);
+    expect(reopened.followUpDate).toBeUndefined();
+  });
+
+  it.each(['2027-02-07', undefined])('keeps a manual follow-up choice (%s) through backup and correction', (followUpDate) => {
+    const app = createApplication({ sentDate: '2027-01-31' }, monday);
+    const applications = updateApplication([app], app.id, { followUpDate }, monday);
+    const restored = restoreBackup(JSON.parse(JSON.stringify(buildBackup({ ...defaultState, applications }))));
+    const [corrected] = updateApplication(restored.applications, app.id, { sentDate: '2027-02-01' }, monday);
+    expect(corrected.followUpMode).toBe('manual');
+    expect(corrected.followUpDate).toBe(followUpDate);
+  });
+
+  it('rejects invalid calendar days on create and edit', () => {
+    const app = createApplication({ sentDate: '2024-02-29' }, monday);
+    for (const sentDate of ['', '2027-02-29', '2027-02-01T00:00:00Z', '2027-13-01']) {
+      expect(() => createApplication({ sentDate }, monday)).toThrow(/Bewerbungsdatum/);
+      expect(() => updateApplication([app], app.id, { sentDate }, monday)).toThrow(/Bewerbungsdatum/);
+    }
+  });
+});
+
+describe('legacy dates and statuses', () => {
+  const timestamp = new Date(2027, 0, 31, 23, 45).toISOString();
+  const old = {
+    settings: { sort: 'createdAt', filterStatus: 'Entwurf' },
+    applications: [
+      { id: 'one', status: 'Entwurf', createdAt: timestamp, history: [{ status: 'Entwurf', date: timestamp }] },
+      { id: 'two', status: 'Interview', sentDate: '2027-01-18', createdAt: timestamp, followUpDate: '2027-02-18' },
+      { id: 'three', status: 'Beworben', sentDate: '2027-02-30', createdAt: timestamp }
+    ],
+    tasks: [{ id: 'task', title: 'Call', applicationId: 'one' }]
+  };
+
+  it.each([old, { version: '1.0', createdAt: timestamp, data: old }])('migrates raw or versioned backups once', (backup) => {
+    expect(isRestorableBackup(backup)).toBe(true);
+    const data = restoreBackup(backup);
+    expect(data.settings).toMatchObject({ sort: 'sentDate', filterStatus: 'Alle' });
+    expect(data.applications.map(app => app.sentDate)).toEqual(['2027-01-31', '2027-01-18', '2027-01-31']);
+    expect(data.applications[0]).toMatchObject({ status: 'Beworben', history: [{ status: 'Beworben', date: timestamp }] });
+    expect(data.applications[1]).toMatchObject({ followUpDate: '2027-02-18', followUpMode: 'manual' });
+    expect(data.tasks[0].applicationId).toBe('one');
+    expect(getDashboardStats(data.applications).byStatus.Beworben).toBe(2);
+    expect(restoreBackup(JSON.parse(JSON.stringify(buildBackup(data))))).toEqual(data);
+  });
+
+  it('never promotes a generated timestamp to a missing sent date', () => {
+    const restored = restoreBackup({
+      ...defaultState,
+      applications: [
+        { id: 'a', status: 'Entwurf' },
+        { id: 'b', status: 'Beworben', sentDate: '2024-02-30', createdAt: '2024-02-30T00:00:00Z' }
+      ]
+    });
+    expect(restoreBackup(buildBackup(restored)).applications.map(app => app.sentDate)).toEqual(['', '']);
   });
 });

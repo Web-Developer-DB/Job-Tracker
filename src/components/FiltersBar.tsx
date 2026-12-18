@@ -1,3 +1,4 @@
+import { STATUS_ORDER } from '../services/logic';
 import type { RefObject } from 'react';
 import type { ApplicationStatus, FilterRange, FilterSettings, SortOption } from '../types';
 import { Button, Input, Select } from './ui';
@@ -12,12 +13,7 @@ interface FiltersBarProps {
 // Optionen für Status-Filter.
 export const STATUS_OPTIONS: (ApplicationStatus | 'Alle')[] = [
   'Alle',
-  'Entwurf',
-  'Beworben',
-  'Interview',
-  'Angebot',
-  'Abgelehnt',
-  'Zurückgezogen'
+  ...STATUS_ORDER
 ];
 
 // Optionen für Zeiträume.
@@ -34,7 +30,7 @@ export const RANGE_OPTIONS: { value: FilterRange; label: string }[] = [
 // Optionen für Sortierung.
 export const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: 'followUp', label: 'Nächste Aktion' },
-  { value: 'createdAt', label: 'Erstellt am' },
+  { value: 'sentDate', label: 'Bewerbungsdatum' },
   { value: 'status', label: 'Status' }
 ];
 
@@ -50,7 +46,7 @@ export const FiltersBar = ({ value, onChange, searchInputRef, className }: Filte
     value.range !== 'all'
       ? { key: 'range', label: `Zeitraum: ${RANGE_OPTIONS.find((option) => option.value === value.range)?.label ?? value.range}` }
       : null,
-    value.sort !== 'createdAt'
+    value.sort !== 'followUp'
       ? { key: 'sort', label: `Sortierung: ${SORT_OPTIONS.find((option) => option.value === value.sort)?.label ?? value.sort}` }
       : null
   ].filter(Boolean) as Array<{ key: 'search' | 'status' | 'range' | 'sort'; label: string }>;

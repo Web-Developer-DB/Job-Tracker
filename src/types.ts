@@ -1,6 +1,5 @@
 // Alle möglichen Status-Werte einer Bewerbung.
 export type ApplicationStatus =
-  | 'Entwurf'
   | 'Beworben'
   | 'Interview'
   | 'Angebot'
@@ -8,7 +7,7 @@ export type ApplicationStatus =
   | 'Zurückgezogen';
 
 // Sortier-Optionen in der UI.
-export type SortOption = 'createdAt' | 'status' | 'followUp';
+export type SortOption = 'sentDate' | 'status' | 'followUp';
 // Zeitraum-Filter.
 export type FilterRange = 'all' | '7d' | '14d' | '30d' | '90d' | '180d' | '365d';
 // Theme-Optionen.
@@ -29,13 +28,17 @@ export interface JobApplication {
   link?: string;
   source?: string;
   status: ApplicationStatus;
+  sentDate: string;
   followUpDate?: string;
+  followUpMode?: 'auto' | 'manual';
   contact?: string;
   notes?: string;
   createdAt: string;
   updatedAt: string;
   history?: StatusHistoryItem[];
 }
+
+export type NewApplication = Partial<JobApplication> & Pick<JobApplication, 'sentDate'>;
 
 // Aufgabe/Termin, der zu einer Bewerbung gehört.
 export interface Task {

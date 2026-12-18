@@ -1,6 +1,6 @@
 import { create, type StateCreator } from 'zustand';
 import { createStore } from 'zustand/vanilla';
-import type { AppState, BackupFile, FilterSettings, JobApplication, Task, ThemeMode } from '../types';
+import type { AppState, BackupFile, FilterSettings, JobApplication, NewApplication, Task, ThemeMode } from '../types';
 import {
   addApplication,
   addTask,
@@ -26,7 +26,7 @@ export interface AppStoreState extends AppState {
   storageError: string | null;
   hydrate: () => Promise<void>;
   flushSave: () => Promise<void>;
-  addApplication: (data: Partial<JobApplication>) => void;
+  addApplication: (data: NewApplication) => void;
   updateApplication: (id: string, patch: Partial<JobApplication>) => void;
   deleteApplication: (id: string) => void;
   changeStatus: (id: string, status: JobApplication['status']) => void;
@@ -166,7 +166,9 @@ const createState = (driver: StorageDriver = storage): StateCreator<AppStoreStat
         if (!isRestorableBackup(backup)) {
           throw new Error('Invalid backup file.');
         }
-        return replace(restoreBackup(backup));
+        const data = restoreBackup(backup);
+        if (data.applications.some((app) => !app.sentDate)) throw new Error('Fehlendes Bewerbungsdatum.');
+        return replace(data);
       },
       resetAll: () => replace(null)
     };

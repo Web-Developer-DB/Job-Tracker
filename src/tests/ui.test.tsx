@@ -21,6 +21,7 @@ describe('ApplicationForm', () => {
     render(<ApplicationForm onSubmit={handleSubmit} />);
 
     fireEvent.change(screen.getByLabelText(/unternehmen/i), { target: { value: 'Nova' } });
+    fireEvent.change(screen.getByLabelText(/abgeschickt am/i), { target: { value: '2025-01-31' } });
     fireEvent.click(screen.getByRole('button', { name: /speichern/i }));
 
     expect(handleSubmit).toHaveBeenCalled();
@@ -29,14 +30,14 @@ describe('ApplicationForm', () => {
 
   it('suggests a follow-up date when switching status to Beworben', () => {
     render(<ApplicationForm onSubmit={vi.fn()} />);
-
+    fireEvent.change(screen.getByLabelText(/abgeschickt am/i), { target: { value: '2090-02-28' } });
     fireEvent.change(screen.getByLabelText(/^status$/i), { target: { value: 'Beworben' } });
     const followUpInput = screen.getByLabelText(/follow-up-datum/i) as HTMLInputElement;
     expect(followUpInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it('offers a follow-up when editing a draft but respects a manual date', () => {
-    render(<ApplicationForm initial={{ status: 'Entwurf' }} onSubmit={vi.fn()} />);
+  it('offers a follow-up when reopening an application but respects a manual date', () => {
+    render(<ApplicationForm initial={{ status: 'Abgelehnt', sentDate: '2090-02-28' }} onSubmit={vi.fn()} />);
     const status = screen.getByLabelText(/^status$/i);
     const date = screen.getByLabelText(/follow-up-datum/i);
     fireEvent.change(status, { target: { value: 'Beworben' } });
@@ -48,7 +49,7 @@ describe('ApplicationForm', () => {
 
   it('clears and disables follow-up for terminal statuses', () => {
     render(<ApplicationForm onSubmit={vi.fn()} />);
-
+    fireEvent.change(screen.getByLabelText(/abgeschickt am/i), { target: { value: '2090-02-28' } });
     fireEvent.change(screen.getByLabelText(/^status$/i), { target: { value: 'Beworben' } });
     fireEvent.change(screen.getByLabelText(/^status$/i), { target: { value: 'Abgelehnt' } });
 
@@ -63,8 +64,7 @@ describe('Dashboard', () => {
     const stats: DashboardStats = {
       total: 3,
       byStatus: {
-        Entwurf: 1,
-        Beworben: 1,
+        Beworben: 2,
         Interview: 1,
         Angebot: 0,
         Abgelehnt: 0,
@@ -155,4 +155,57 @@ describe('ApplicationList', () => {
 
     expect(screen.getByText(/noch keine bewerbungen/i)).toBeInTheDocument();
   });
+});
+
+describe('manual sent date', () => {
+  it('requires only a valid date, starts blank and resets the suggestion', () => {
+    const save = vi.fn();
+    render(<ApplicationForm onSubmit={save} resetAfterSubmit />);
+    const date = screen.getByLabelText(/abgeschickt am/i);
+    const submit = screen.getByRole('button', { name: 'Speichern' });
+    expect(date).toBeRequired();
+    expect(date).toHaveValue('');
+    expect(screen.getByLabelText('Status')).toHaveValue('Beworben');
+    expect(screen.queryByRole('option', { name: 'Entwurf' })).toBeNull();
+    fireEvent.click(submit);
+    expect(screen.getByRole('alert')).toHaveTextContent(/gültiges Bewerbungsdatum/);
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.change(date, { target: { value: '2024-02-29' } });
+    fireEvent.click(submit);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ sentDate: '2024-02-29', status: 'Beworben' }));
+    expect(date).toHaveValue('');
+    expect(screen.getByLabelText('Follow-up-Datum')).toHaveValue('');
+  });
+
+  it('updates only automatic suggestions and respects a cleared date in the editor', () => {
+    const save = vi.fn();
+    render(<ApplicationForm onSubmit={save} initial={{
+      sentDate: '2025-01-01', status: 'Beworben', followUpDate: '2025-01-08', followUpMode: 'auto'
+    }} />);
+    const sent = screen.getByLabelText(/abgeschickt am/i);
+    const follow = screen.getByLabelText('Follow-up-Datum');
+    expect(follow).toHaveValue('2025-01-08');
+    fireEvent.change(sent, { target: { value: '2090-02-28' } });
+    expect(follow).toHaveValue('2090-03-07');
+    fireEvent.change(follow, { target: { value: '' } });
+    fireEvent.change(sent, { target: { value: '2090-03-01' } });
+    expect(follow).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ followUpMode: 'manual', followUpDate: undefined }));
+  });
+});
+
+it('requires a sent date even when the process step was skipped', () => {
+  const save = vi.fn();
+  render(<ApplicationForm onSubmit={save} />);
+  fireEvent.click(screen.getByText('Schrittmodus'));
+  fireEvent.click(screen.getByText('3. Details'));
+  fireEvent.click(screen.getByText('Speichern'));
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent(/gültiges Bewerbungsdatum/);
+  fireEvent.change(screen.getByLabelText(/abgeschickt am/i), { target: { value: '2025-01-31' } });
+  fireEvent.click(screen.getByText('Weiter'));
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Speichern'));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ sentDate: '2025-01-31' }));
 });

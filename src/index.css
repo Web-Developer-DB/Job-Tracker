@@ -14,7 +14,6 @@
   --radius-card: 0.5rem;
   --radius-modal: 0.75rem;
 
-  --color-status-draft: #93a4c2;
   --color-status-applied: #5aa0ff;
   --color-status-interview: #7ac7f5;
   --color-status-offer: #6fdc8f;
@@ -457,6 +456,24 @@ body {
 .textarea-field {
   min-height: 118px;
   resize: vertical;
+}
+
+.application-fields .field-label,
+.application-fields .input-field {
+  min-width: 0;
+}
+
+.application-fields .textarea-field {
+  min-height: 92px;
+}
+
+.sent-date .input-field:not(.field-invalid) {
+  border-color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+}
+
+:root[data-theme='dark'] .sent-date > span:first-child {
+  color: #a7d1ff;
 }
 
 .chip {

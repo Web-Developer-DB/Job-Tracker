@@ -26,7 +26,6 @@ export const PrintView = ({ applications, filters, title = 'Bewerbungsnachweis' 
   const period = `Zeitraum: ${rangeLabels[filters.range]} · Status: ${filters.status}`;
   // Farben für Status in der Drucktabelle.
   const statusColors: Record<ApplicationStatus, string> = {
-    Entwurf: '#94a3b8',
     Beworben: '#2563eb',
     Interview: '#0ea5a4',
     Angebot: '#16a34a',
@@ -64,7 +63,7 @@ export const PrintView = ({ applications, filters, title = 'Bewerbungsnachweis' 
           </colgroup>
           <thead>
             <tr>
-              <th>Erstellt am</th>
+              <th>Versandtag</th>
               <th>Unternehmen</th>
               <th>Position</th>
               <th>Status</th>

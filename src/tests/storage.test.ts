@@ -9,7 +9,7 @@ const sampleState: AppState = {
   tasks: [],
   settings: {
     theme: 'light',
-    sort: 'createdAt',
+    sort: 'sentDate',
     filterStatus: 'Alle',
     filterRange: 'all',
     search: '',

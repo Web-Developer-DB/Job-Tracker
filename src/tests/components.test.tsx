@@ -8,7 +8,8 @@ import type { DashboardStats, JobApplication, Task } from '../types';
 
 const buildApplication = (overrides: Partial<JobApplication> = {}): JobApplication => ({
   id: 'app-1',
-  status: 'Entwurf',
+  status: 'Beworben',
+  sentDate: '2024-12-31',
   createdAt: '2025-01-01T10:00:00.000Z',
   updatedAt: '2025-01-01T10:00:00.000Z',
   company: 'Nova GmbH',
@@ -19,8 +20,7 @@ const buildApplication = (overrides: Partial<JobApplication> = {}): JobApplicati
 const buildDashboardStats = (): DashboardStats => ({
   total: 4,
   byStatus: {
-    Entwurf: 2,
-    Beworben: 1,
+    Beworben: 3,
     Interview: 1,
     Angebot: 0,
     Abgelehnt: 0,
@@ -230,7 +230,7 @@ describe('ApplicationCard interactions', () => {
 
     expect(screen.queryByText('Interview vorbereitet')).not.toBeInTheDocument();
     expect(screen.queryByText(/aufgabe geplant/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/erstellt am/i)).toBeInTheDocument();
+    expect(screen.getByText('Abgeschickt am 31.12.2024')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /details anzeigen/i }));
     fireEvent.click(screen.getByRole('button', { name: /aufgabe löschen/i }));
     expect(handleTaskDelete).toHaveBeenCalledWith('task-1');

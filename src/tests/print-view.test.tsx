@@ -7,12 +7,13 @@ const filters: FilterSettings = {
   status: 'Beworben',
   range: '30d',
   search: '',
-  sort: 'createdAt'
+  sort: 'sentDate'
 };
 
 const createApplication = (patch: Partial<JobApplication> = {}): JobApplication => ({
   id: 'app-1',
   status: 'Beworben',
+  sentDate: '2024-12-31',
   createdAt: '2025-01-15T00:00:00.000Z',
   updatedAt: '2025-01-15T00:00:00.000Z',
   company: 'Acme GmbH',
@@ -32,6 +33,9 @@ describe('PrintView', () => {
 
     expect(screen.getByRole('heading', { name: /mein bewerbungsreport/i })).toBeInTheDocument();
     expect(screen.getByText(/Zeitraum: Letzte 30 Tage · Status: Beworben/i)).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Versandtag' })).toBeInTheDocument();
+    expect(screen.getByText('31.12.2024')).toBeInTheDocument();
+    expect(screen.getByText('Erstellt am').parentElement).toHaveTextContent(new Date().toLocaleDateString('de-DE'));
     expect(screen.getByText('Acme GmbH')).toBeInTheDocument();
     expect(screen.getByText('Backend Engineer')).toBeInTheDocument();
     expect(screen.getByText('Beworben')).toBeInTheDocument();

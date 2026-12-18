@@ -4,7 +4,7 @@ import type { ApplicationStatus, JobApplication, Task } from '../types';
 import { StatusBadge, getStatusColor, hexToRgba, type DisplayStatus } from './StatusBadge';
 import { formatDateDE } from '../services/export';
 import { parseDateValue, stripTime } from '../services/date';
-import { isTerminalStatus } from '../services/logic';
+import { isTerminalStatus, STATUS_ORDER } from '../services/logic';
 import { ApplicationForm, type ApplicationFormValues } from './ApplicationForm';
 import { Button, Icon, Input, Select, cn } from './ui';
 
@@ -18,8 +18,6 @@ interface ApplicationCardProps {
   onTaskUpdate: (taskId: string, patch: Partial<Task>) => void;
   onTaskDelete: (taskId: string) => void;
 }
-
-const STATUSES: ApplicationStatus[] = ['Entwurf', 'Beworben', 'Interview', 'Angebot', 'Abgelehnt', 'Zurückgezogen'];
 
 const getInitials = (value?: string) => {
   const normalized = value?.trim();
@@ -74,7 +72,7 @@ export const ApplicationCard = ({
   const primaryTask = openTasks[0];
   const tasksLabel = openTasks.length === 1 ? '1 Aufgabe geplant' : `${openTasks.length} Aufgaben geplant`;
   const nextActionLabel = primaryTask?.title ?? getFollowUpLabel(application);
-  const applicationDateLabel = formatDateDE(application.createdAt);
+  const applicationDateLabel = formatDateDE(application.sentDate);
 
   const startTaskEdit = (task: Task) => {
     setEditingTaskId(task.id);
@@ -155,7 +153,7 @@ export const ApplicationCard = ({
             </span>
             <span className="inline-flex items-center gap-1">
               <Icon name="calendar" className="h-3.5 w-3.5 text-primary" />
-              <span>Erstellt am {applicationDateLabel}</span>
+              <span>{applicationDateLabel ? `Abgeschickt am ${applicationDateLabel}` : 'Versanddatum nachtragen'}</span>
             </span>
             <span className="inline-flex min-w-0 items-center gap-1 text-text">
               <Icon name="bell" className="h-3.5 w-3.5 text-warning" />
@@ -217,7 +215,7 @@ export const ApplicationCard = ({
               <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_240px]">
                 <div className="space-y-3">
                   <div className="grid gap-2 sm:grid-cols-2">
-                    <DetailItem label="Erstellt" value={applicationDateLabel} icon="calendar" />
+                    <DetailItem label="Abgeschickt am" value={applicationDateLabel || 'Versanddatum nachtragen'} icon="calendar" />
                     <DetailItem label="Follow-up" value={getFollowUpLabel(application)} icon="bell" />
                     <DetailItem label="Quelle" value={application.source || 'Nicht angegeben'} icon="archive" />
                     <DetailItem label="Kontakt" value={application.contact || 'Nicht angegeben'} icon="user" />
@@ -352,7 +350,7 @@ export const ApplicationCard = ({
                       value={application.status}
                       onChange={(event) => onStatusChange(event.target.value as ApplicationStatus)}
                     >
-                      {STATUSES.map((status) => (
+                      {STATUS_ORDER.map((status) => (
                         <option key={status} value={status}>
                           {status}
                         </option>

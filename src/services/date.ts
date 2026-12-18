@@ -39,3 +39,15 @@ export const formatDateDE = (value?: string): string => {
   const date = parseDateValue(value);
   return date ? date.toLocaleDateString('de-DE') : '';
 };
+
+// Kalenderdaten dürfen weder durch den Browser ergänzt noch auf den Folgemonat gerundet werden.
+export const isCalendarDate = (value: unknown): value is string =>
+  typeof value === 'string' && DATE_ONLY_PATTERN.test(value) && parseDateValue(value) !== null;
+
+export const originalCalendarDay = (value: unknown): string | undefined => {
+  if (typeof value !== 'string' || !isCalendarDate(value.slice(0, 10))) return undefined;
+  if (value.length > 10 && !/^[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.test(value.slice(10))) {
+    return undefined;
+  }
+  return normalizeDateOnly(value);
+};

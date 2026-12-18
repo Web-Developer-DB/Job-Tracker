@@ -4,17 +4,17 @@ import type {
   FilterRange,
   FilterSettings,
   JobApplication,
+  NewApplication,
   SortOption,
   Task,
   BackupFile,
   DashboardStats,
   ThemeMode
 } from '../types';
-import { normalizeDateOnly, parseDateValue, stripTime, toDateOnly } from './date';
+import { isCalendarDate, originalCalendarDay, normalizeDateOnly, parseDateValue, stripTime, toDateOnly } from './date';
 
 // Feste Reihenfolge für Status-Sortierung.
 export const STATUS_ORDER: ApplicationStatus[] = [
-  'Entwurf',
   'Beworben',
   'Interview',
   'Angebot',
@@ -23,7 +23,7 @@ export const STATUS_ORDER: ApplicationStatus[] = [
 ];
 
 const TERMINAL_STATUSES: ApplicationStatus[] = ['Abgelehnt', 'Zurückgezogen'];
-const SORT_OPTIONS: SortOption[] = ['createdAt', 'status', 'followUp'];
+const SORT_OPTIONS: SortOption[] = ['sentDate', 'status', 'followUp'];
 const FILTER_RANGES: FilterRange[] = ['all', '7d', '14d', '30d', '90d', '180d', '365d'];
 const THEME_MODES: ThemeMode[] = ['light', 'dark'];
 const TASK_TYPES: Task['type'][] = ['task', 'interview', 'reminder'];
@@ -46,9 +46,10 @@ export const defaultState: AppState = {
 };
 
 // Neue Bewerbung erzeugen und Standardwerte setzen.
-export const createApplication = (partial: Partial<JobApplication> = {}, now: Date = new Date()): JobApplication => {
+export const createApplication = (partial: NewApplication, now: Date = new Date()): JobApplication => {
   const timestamp = now.toISOString();
-  return normalizeApplication(partial, timestamp);
+  if (!isCalendarDate(partial.sentDate)) throw new Error('Ungültiges Bewerbungsdatum.');
+  return normalizeApplication({ ...partial, ...resolveFollowUp(undefined, partial, now) }, timestamp);
 };
 
 // Neue Aufgabe erzeugen und Standardwerte setzen.
@@ -73,26 +74,21 @@ export const updateApplication = (
   applications.map((application) => {
     if (application.id !== id) return application;
 
-    const normalizedCurrent = normalizeApplication(application, now.toISOString());
+    if ('sentDate' in patch && !isCalendarDate(patch.sentDate)) throw new Error('Ungültiges Bewerbungsdatum.');
     const nextApplication = normalizeApplication({
       ...application,
       ...patch,
+      ...resolveFollowUp(application, patch, now),
+      createdAt: application.createdAt,
       updatedAt: now.toISOString()
     }, now.toISOString());
-    const statusChanged = normalizedCurrent.status !== nextApplication.status;
 
-    if (!statusChanged) return nextApplication;
-
-    // Ein explizit geleertes Datum respektieren, fehlende Vorschläge ergänzen.
-    if (!nextApplication.followUpDate && !('followUpDate' in patch)) {
-      const suggestion = calculateFollowUpDate(nextApplication.status, now);
-      if (suggestion) nextApplication.followUpDate = suggestion;
-    }
+    if (application.status === nextApplication.status) return nextApplication;
 
     return {
       ...nextApplication,
       history: [
-        ...(normalizedCurrent.history ?? []),
+        ...(application.history ?? []),
         {
           status: nextApplication.status,
           date: now.toISOString()
@@ -117,7 +113,6 @@ export const changeStatus = (
 // Automatisches Follow-up-Datum je Status berechnen.
 export const calculateFollowUpDate = (status: ApplicationStatus, baseDate: Date = new Date()): string | null => {
   const dayOffsets: Record<ApplicationStatus, number | null> = {
-    Entwurf: null,
     Beworben: 7,
     Interview: 3,
     Angebot: 2,
@@ -131,6 +126,35 @@ export const calculateFollowUpDate = (status: ApplicationStatus, baseDate: Date 
   const target = new Date(baseDate);
   target.setDate(target.getDate() + offset);
   return toDateOnly(target);
+};
+
+// Gemeinsame Regel für Formular, Korrekturen und den direkten Statuswechsel auf der Karte.
+export const resolveFollowUp = (
+  initial: Partial<JobApplication> | undefined,
+  patch: Partial<JobApplication>,
+  now: Date
+): Pick<JobApplication, 'followUpDate' | 'followUpMode'> => {
+  const status = patch.status ?? initial?.status ?? 'Beworben';
+  const sentDate = patch.sentDate ?? initial?.sentDate;
+  if (isTerminalStatus(status)) return { followUpDate: undefined, followUpMode: undefined };
+
+  if ('followUpDate' in patch && patch.followUpMode !== 'auto') {
+    return { followUpDate: normalizeDateOnly(patch.followUpDate), followUpMode: 'manual' };
+  }
+
+  // Termine aus älteren Sicherungen ohne Kennzeichnung wie manuelle Eingaben schützen.
+  const manual = initial?.followUpMode === 'manual' || (initial?.followUpDate && !initial.followUpMode);
+  if (manual) return { followUpDate: initial?.followUpDate, followUpMode: 'manual' };
+  if (initial && initial.status === status && (status !== 'Beworben' || initial.sentDate === sentDate)) {
+    return { followUpDate: initial.followUpDate, followUpMode: initial.followUpMode ?? 'auto' };
+  }
+
+  const base = status === 'Beworben' ? parseDateValue(sentDate) : now;
+  const suggestion = base && calculateFollowUpDate(status, base);
+  return {
+    followUpDate: suggestion && suggestion >= toDateOnly(now) ? suggestion : undefined,
+    followUpMode: 'auto'
+  };
 };
 
 // Aufgabe hinzufügen.
@@ -177,6 +201,7 @@ export const filterApplications = (
   now: Date = new Date()
 ): JobApplication[] => {
   const search = filters.search.trim().toLowerCase();
+  const cutoff = filters.range === 'all' ? null : subtractDays(stripTime(now), rangeToDays(filters.range) - 1);
 
   return applications.filter((application) => {
     if (filters.status !== 'Alle' && application.status !== filters.status) return false;
@@ -185,11 +210,9 @@ export const filterApplications = (
       const position = application.position?.toLowerCase() ?? '';
       if (!company.includes(search) && !position.includes(search)) return false;
     }
-    if (filters.range !== 'all') {
-      const createdAt = parseDateValue(application.createdAt);
-      if (!createdAt) return false;
-      const cutoff = subtractDays(now, rangeToDays(filters.range));
-      if (createdAt < cutoff) return false;
+    if (cutoff) {
+      const sent = parseDateValue(application.sentDate);
+      if (!sent || sent < cutoff || sent > now) return false;
     }
     return true;
   });
@@ -211,7 +234,7 @@ export const sortApplications = (applications: JobApplication[], sort: SortOptio
     });
     return sorted;
   }
-  sorted.sort((a, b) => getSortableTime(b.createdAt) - getSortableTime(a.createdAt));
+  sorted.sort((a, b) => b.sentDate.localeCompare(a.sentDate));
   return sorted;
 };
 
@@ -229,22 +252,16 @@ export const getDashboardStats = (applications: JobApplication[], now: Date = ne
 
   const startOfWeek = getStartOfWeek(now);
   const thisWeek = applications.filter((application) => {
-    const createdAt = parseDateValue(application.createdAt);
-    return Boolean(createdAt && createdAt >= startOfWeek);
+    const sent = parseDateValue(application.sentDate);
+    return Boolean(sent && sent >= startOfWeek && sent <= now);
   }).length;
-  const thisMonth = applications.filter((application) => {
-    const date = parseDateValue(application.createdAt);
-    if (!date) return false;
-    return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
-  }).length;
-
   const lastSixMonths = Array.from({ length: 6 }).map((_, index) => {
     const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
     const label = MONTH_LABELS[date.getMonth()];
     const count = applications.filter((application) => {
-      const created = parseDateValue(application.createdAt);
-      if (!created) return false;
-      return created.getMonth() === date.getMonth() && created.getFullYear() === date.getFullYear();
+      const sent = parseDateValue(application.sentDate);
+      if (!sent || sent > now) return false;
+      return sent.getMonth() === date.getMonth() && sent.getFullYear() === date.getFullYear();
     }).length;
     return { label, count };
   });
@@ -261,7 +278,7 @@ export const getDashboardStats = (applications: JobApplication[], now: Date = ne
     total: applications.length,
     byStatus,
     thisWeek,
-    thisMonth,
+    thisMonth: lastSixMonths[lastSixMonths.length - 1].count,
     lastSixMonths,
     followUpsDue
   };
@@ -274,7 +291,8 @@ export const buildBackup = (state: AppState, now: Date = new Date()): BackupFile
   data: state
 });
 
-type RestorableBackup = BackupFile | AppState;
+type RawState = { applications: unknown[]; tasks: unknown[]; settings: unknown };
+type RestorableBackup = { version: '1.0'; data: RawState } | RawState;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -289,7 +307,7 @@ export const isRestorableBackup = (value: unknown): value is RestorableBackup =>
   const data = wrapped ? value.data : value;
   if (!isObject(data) || !isObject(data.settings)) return false;
   return Array.isArray(data.applications) && data.applications.every((app) =>
-    isObject(app) && typeof app.id === 'string' && app.id.trim() && isApplicationStatus(app.status)
+    isObject(app) && typeof app.id === 'string' && app.id.trim() && (app.status === 'Entwurf' || isApplicationStatus(app.status))
   ) && Array.isArray(data.tasks) && data.tasks.every((task) =>
     isObject(task) && typeof task.id === 'string' && task.id.trim() && typeof task.title === 'string'
   );
@@ -351,13 +369,16 @@ const normalizeTasks = (tasks: unknown[], applicationIds: Set<string>, fallbackT
 
 const normalizeApplication = (value: unknown, fallbackTimestamp: string): JobApplication => {
   const source = getRecord(value);
-  const status = isApplicationStatus(source.status) ? source.status : 'Entwurf';
+  const status = isApplicationStatus(source.status) ? source.status : 'Beworben';
+  // Vor dem Zeitstempel-Fallback prüfen, sonst würde ein fehlender Versandtag zu heute.
+  const sentDate = isCalendarDate(source.sentDate) ? source.sentDate : originalCalendarDay(source.createdAt) ?? '';
   const followUpDate = isTerminalStatus(status) ? undefined : normalizeDateOnlyValue(source.followUpDate);
   const history = normalizeHistory(source.history);
   const application: JobApplication = {
     id: normalizeId(source.id) ?? generateId(),
     status,
-    createdAt: normalizeTimestamp(source.createdAt, fallbackTimestamp),
+    sentDate,
+    createdAt: sentDate ? normalizeTimestamp(source.createdAt, fallbackTimestamp) : '',
     updatedAt: normalizeTimestamp(source.updatedAt, fallbackTimestamp)
   };
 
@@ -367,6 +388,10 @@ const normalizeApplication = (value: unknown, fallbackTimestamp: string): JobApp
   assignOptional(application, 'link', normalizeHttpUrl(source.link));
   assignOptional(application, 'source', normalizeText(source.source));
   assignOptional(application, 'followUpDate', followUpDate);
+  if (!isTerminalStatus(status)) {
+    if (source.followUpMode === 'auto') application.followUpMode = 'auto';
+    else if (source.followUpMode === 'manual' || followUpDate) application.followUpMode = 'manual';
+  }
   assignOptional(application, 'contact', normalizeText(source.contact));
   assignOptional(application, 'notes', normalizeText(source.notes));
   assignOptional(application, 'history', history.length > 0 ? history : undefined);
@@ -402,7 +427,7 @@ const normalizeSettings = (value: unknown): AppState['settings'] => {
 
   return {
     theme: isThemeMode(source.theme) ? source.theme : defaultState.settings.theme,
-    sort: isSortOption(source.sort) ? source.sort : defaultState.settings.sort,
+    sort: source.sort === 'createdAt' ? 'sentDate' : isSortOption(source.sort) ? source.sort : defaultState.settings.sort,
     filterStatus:
       source.filterStatus === 'Alle' || isApplicationStatus(source.filterStatus)
         ? source.filterStatus
@@ -419,10 +444,11 @@ const normalizeHistory = (value: unknown): NonNullable<JobApplication['history']
   return value
     .map((item) => {
       const source = getRecord(item);
-      if (!isApplicationStatus(source.status)) return null;
+      const status = source.status === 'Entwurf' ? 'Beworben' : source.status;
+      if (!isApplicationStatus(status)) return null;
       const date = normalizeTimestamp(source.date, undefined);
       if (!date) return null;
-      return { status: source.status, date };
+      return { status, date };
     })
     .filter((item): item is NonNullable<JobApplication['history']>[number] => Boolean(item));
 };

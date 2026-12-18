@@ -4,7 +4,6 @@ import type { ApplicationStatus } from '../types';
 export type DisplayStatus = ApplicationStatus | 'Follow-up fällig';
 
 export const STATUS_COLORS: Record<DisplayStatus, string> = {
-  Entwurf: '#93a4c2',
   Beworben: '#5aa0ff',
   Interview: '#7ac7f5',
   Angebot: '#6fdc8f',

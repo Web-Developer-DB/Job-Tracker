@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { useReactToPrint } from 'react-to-print';
 import { ApplicationForm, type ApplicationFormValues } from './components/ApplicationForm';
+import { BackupDates } from './components/BackupDates';
 import { ApplicationList } from './components/ApplicationList';
 import { Dashboard } from './components/Dashboard';
 import { RANGE_OPTIONS, SORT_OPTIONS, STATUS_OPTIONS } from './components/FiltersBar';
@@ -12,8 +13,8 @@ import { Skeleton } from './components/Skeleton';
 import { Badge, BottomSheet, Button, Icon, Input, Select, useToast } from './components/ui';
 import { downloadJsonFile, saveJsonWithPicker, supportsSaveFilePicker } from './services/fileSave';
 import { parseDateValue } from './services/date';
-import { filterApplications, getDashboardStats, isRestorableBackup, sortApplications } from './services/logic';
-import type { ApplicationStatus, FilterRange, FilterSettings, SortOption, Task } from './types';
+import { filterApplications, getDashboardStats, isRestorableBackup, restoreBackup, sortApplications } from './services/logic';
+import type { AppState, ApplicationStatus, FilterRange, FilterSettings, SortOption, Task } from './types';
 import { useToday } from './useToday';
 import { useAppStore } from './store/appStore';
 
@@ -67,6 +68,7 @@ const App = () => {
 
   const [isInstalled, setIsInstalled] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<AppState | null>(null);
   const [sheet, setSheet] = useState<'create' | 'filter' | 'more' | null>(null);
   const { showToast, dismissToast } = useToast();
   const today = useToday();
@@ -149,7 +151,7 @@ const App = () => {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const withModifier = event.metaKey || event.ctrlKey;
-      if (!withModifier || event.defaultPrevented) return;
+      if (pendingBackup || !withModifier || event.defaultPrevented) return;
 
       const key = event.key.toLowerCase();
       if (key === 'k') {
@@ -170,7 +172,7 @@ const App = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [pendingBackup]);
 
   const filters: FilterSettings = useMemo(
     () => ({
@@ -371,32 +373,47 @@ const App = () => {
     }
   };
 
+  const confirmRestore = async (data: AppState) => {
+    try {
+      if (!window.confirm(
+        `Dieses Backup enthält ${data.applications.length} ${data.applications.length === 1 ? 'Bewerbung' : 'Bewerbungen'} ` +
+        `und ${data.tasks.length} ${data.tasks.length === 1 ? 'Aufgabe' : 'Aufgaben'}. ` +
+        'Alle bisherigen Daten und Einstellungen ersetzen?'
+      )) return;
+      cancelDeletes();
+      setPendingBackup(null);
+      setSheet(null);
+      await importBackup(data);
+      showToast({
+        title: 'Backup importiert',
+        description: 'Daten und Einstellungen wurden wiederhergestellt.',
+        variant: 'success'
+      });
+    } catch (err) {
+      console.error('Backup restore failed', err);
+      alert('Backup konnte nicht importiert werden.');
+    }
+  };
+
   const handleRestore = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onerror = () => alert('Backup konnte nicht gelesen werden.');
-    reader.onload = async () => {
+    reader.onload = () => {
       try {
         const parsed = JSON.parse(reader.result as string);
         if (!isRestorableBackup(parsed)) {
           alert('Keine gültige Job-Tracker-Sicherung. Die bisherigen Daten bleiben erhalten.');
           return;
         }
-        const data = 'version' in parsed ? parsed.data : parsed;
-        if (!window.confirm(
-          `Dieses Backup enthält ${data.applications.length} ${data.applications.length === 1 ? 'Bewerbung' : 'Bewerbungen'} ` +
-          `und ${data.tasks.length} ${data.tasks.length === 1 ? 'Aufgabe' : 'Aufgaben'}. ` +
-          'Alle bisherigen Daten und Einstellungen ersetzen?'
-        )) return;
-        cancelDeletes();
-        setSheet(null);
-        await importBackup(parsed);
-        showToast({
-          title: 'Backup importiert',
-          description: 'Daten und Einstellungen wurden wiederhergestellt.',
-          variant: 'success'
-        });
+        const data = restoreBackup(parsed);
+        if (data.applications.some((app) => !app.sentDate)) {
+          setSheet(null);
+          setPendingBackup(data);
+          return;
+        }
+        void confirmRestore(data);
       } catch (err) {
         console.error('Backup restore failed', err);
         alert('Backup konnte nicht importiert werden.');
@@ -712,6 +729,10 @@ const App = () => {
       </div>
 
       <input ref={fileInputRef} type="file" accept="application/json" className="hidden" onChange={handleRestore} />
+
+      {pendingBackup && (
+        <BackupDates data={pendingBackup} onCancel={() => setPendingBackup(null)} onComplete={confirmRestore} />
+      )}
 
       <BottomSheet open={sheet === 'create'} onClose={() => setSheet(null)} title="Neue Bewerbung">
         <ApplicationForm

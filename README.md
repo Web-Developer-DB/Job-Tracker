@@ -49,6 +49,14 @@ Ein Schwerpunkt liegt auf Datenschutz und Offline-Nutzung: Die Anwendung benöti
 - 📱 **Responsive UI** für Desktop und mobile Geräte
 - 🧪 **Tests** mit Vitest und Testing Library
 
+## Bewerbungen nachtragen
+
+„Bewerbung abgeschickt am“ ist das einzige Pflichtfeld. Es startet leer und kann später korrigiert werden. Der Versandtag bestimmt die Zuordnung zu Woche und Monat, die Zeitraumfilter, die Sortierung nach Bewerbungsdatum und das Datum im Bewerbungsnachweis.
+
+Bei „Beworben“ schlägt die App sieben Kalendertage nach dem Versand als Follow-up vor. Liegt dieser Tag schon in der Vergangenheit, bleibt das Feld leer. Eigene Termine und bewusst entfernte Vorschläge bleiben bei einer Korrektur des Versandtags erhalten.
+
+Beim Laden älterer Daten übernimmt die App den lokalen Kalendertag des ursprünglichen Erstellungszeitpunkts, falls ein gültiger Versandtag fehlt. Beim Import fragt sie fehlende Datumsangaben vor der Bestätigung einzeln ab. Ein Abbruch lässt die bisherigen Daten unverändert.
+
 ## 🧩 Technologien
 
 - **React 19 + Vite 7** – UI und Build-Pipeline
