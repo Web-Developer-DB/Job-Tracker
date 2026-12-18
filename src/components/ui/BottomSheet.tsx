@@ -91,7 +91,7 @@ export const BottomSheet = ({ open, onClose, title, children, initialFocusRef, c
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-end justify-center md:items-center" role="presentation">
+    <div className="print-hidden fixed inset-0 z-[70] flex items-end justify-center md:items-center" role="presentation">
       <button
         type="button"
         className="absolute inset-0 bg-black/48"

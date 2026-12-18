@@ -12,8 +12,9 @@ import { Skeleton } from './components/Skeleton';
 import { Badge, BottomSheet, Button, Icon, Input, Select, useToast } from './components/ui';
 import { downloadJsonFile, saveJsonWithPicker, supportsSaveFilePicker } from './services/fileSave';
 import { parseDateValue } from './services/date';
-import { filterApplications, getDashboardStats, sortApplications } from './services/logic';
+import { filterApplications, getDashboardStats, isRestorableBackup, sortApplications } from './services/logic';
 import type { ApplicationStatus, FilterRange, FilterSettings, SortOption, Task } from './types';
+import { useToday } from './useToday';
 import { useAppStore } from './store/appStore';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -45,6 +46,8 @@ const App = () => {
     tasks,
     settings,
     isHydrated,
+    storageError,
+    isReplacing,
     hydrate,
     flushSave,
     addApplication,
@@ -64,10 +67,9 @@ const App = () => {
 
   const [isInstalled, setIsInstalled] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isCreateSheetOpen, setIsCreateSheetOpen] = useState(false);
-  const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
-  const [isMoreSheetOpen, setIsMoreSheetOpen] = useState(false);
-  const { showToast } = useToast();
+  const [sheet, setSheet] = useState<'create' | 'filter' | 'more' | null>(null);
+  const { showToast, dismissToast } = useToast();
+  const today = useToday();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const printRef = useRef<HTMLDivElement>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
@@ -76,7 +78,14 @@ const App = () => {
   const listSectionRef = useRef<HTMLElement>(null);
   const plannerSectionRef = useRef<HTMLElement>(null);
   const filterStatusRef = useRef<HTMLSelectElement>(null);
-  const pendingDeleteRef = useRef<{ id: string; timeoutId: number } | null>(null);
+  const pendingDeletes = useRef(new Map<string, { timer: number; toast: string }>());
+  const cancelDeletes = () => {
+    pendingDeletes.current.forEach(({ timer, toast }) => {
+      window.clearTimeout(timer);
+      dismissToast(toast);
+    });
+    pendingDeletes.current.clear();
+  };
 
   useEffect(() => {
     hydrate();
@@ -112,12 +121,12 @@ const App = () => {
 
   useEffect(() => {
     const handlePageHide = () => {
-      void flushSave();
+      void flushSave().catch(() => undefined);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        void flushSave();
+        void flushSave().catch(() => undefined);
       }
     };
 
@@ -132,9 +141,8 @@ const App = () => {
 
   useEffect(() => {
     return () => {
-      const pending = pendingDeleteRef.current;
-      if (!pending) return;
-      window.clearTimeout(pending.timeoutId);
+      pendingDeletes.current.forEach(({ timer }) => window.clearTimeout(timer));
+      pendingDeletes.current.clear();
     };
   }, []);
 
@@ -146,7 +154,7 @@ const App = () => {
       const key = event.key.toLowerCase();
       if (key === 'k') {
         event.preventDefault();
-        if (window.innerWidth < 768) {
+        if (window.innerWidth < 1024) {
           scrollToRef(listSectionRef);
           window.setTimeout(() => mobileSearchInputRef.current?.focus(), 130);
           return;
@@ -156,7 +164,7 @@ const App = () => {
 
       if (key === 'n') {
         event.preventDefault();
-        setIsCreateSheetOpen(true);
+        setSheet('create');
       }
     };
 
@@ -206,15 +214,11 @@ const App = () => {
   }, [filters]);
 
   const filteredApplications = useMemo(() => {
-    const filtered = filterApplications(applications, {
-      status: filters.status,
-      range: filters.range,
-      search: filters.search
-    });
+    const filtered = filterApplications(applications, filters, today);
     return sortApplications(filtered, filters.sort);
-  }, [applications, filters]);
+  }, [applications, filters, today]);
 
-  const stats = useMemo(() => getDashboardStats(applications), [applications]);
+  const stats = useMemo(() => getDashboardStats(applications, today), [applications, today]);
 
   const tasksByApplication = useMemo(() => {
     const grouped = tasks.reduce<Record<string, Task[]>>((acc, task) => {
@@ -223,7 +227,7 @@ const App = () => {
       list.push(task);
       acc[task.applicationId] = list;
       return acc;
-    }, {});
+    }, Object.create(null));
 
     for (const key of Object.keys(grouped)) {
       grouped[key] = [...grouped[key]].sort((a, b) => {
@@ -241,7 +245,7 @@ const App = () => {
     return Object.entries(tasksByApplication).reduce<Record<string, number>>((acc, [applicationId, list]) => {
       acc[applicationId] = list.length;
       return acc;
-    }, {});
+    }, Object.create(null));
   }, [tasksByApplication]);
 
   const activeTaskCount = tasks.filter((task) => !task.done).length;
@@ -294,42 +298,34 @@ const App = () => {
     alert('Installation: Im Browsermenü „App installieren“ auswählen (oder auf iOS: Teilen → „Zum Home-Bildschirm“).');
   };
 
+  const confirmSave = async (description: string) => {
+    try {
+      await flushSave();
+      showToast({ title: 'Gespeichert', description, variant: 'success' });
+    } catch {
+      // Der Store zeigt den Fehler dauerhaft an und bietet den Export an.
+    }
+  };
+
   const handleCreate = (values: ApplicationFormValues) => {
     addApplication(values);
-    setIsCreateSheetOpen(false);
-    showToast({
-      title: 'Gespeichert',
-      description: 'Neue Bewerbung wurde hinzugefügt.',
-      variant: 'success'
-    });
+    setSheet(null);
+    void confirmSave('Neue Bewerbung wurde hinzugefügt.');
   };
 
   const handleUpdate = (id: string, values: ApplicationFormValues) => {
     updateApplication(id, values);
-    showToast({
-      title: 'Gespeichert',
-      description: 'Änderungen wurden übernommen.',
-      variant: 'success'
-    });
+    void confirmSave('Änderungen wurden übernommen.');
   };
 
   const handleDelete = (id: string) => {
-    if (!window.confirm('Diese Bewerbung wirklich löschen?')) return;
+    if (pendingDeletes.current.has(id) || !window.confirm('Diese Bewerbung wirklich löschen?')) return;
 
-    const existingPending = pendingDeleteRef.current;
-    if (existingPending) {
-      window.clearTimeout(existingPending.timeoutId);
-      deleteApplication(existingPending.id);
-      pendingDeleteRef.current = null;
-    }
-
-    const timeoutId = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      pendingDeletes.current.delete(id);
       deleteApplication(id);
-      pendingDeleteRef.current = null;
-    }, 4800);
-
-    pendingDeleteRef.current = { id, timeoutId };
-    showToast({
+    }, 5000);
+    const toast = showToast({
       title: 'Löschen vorgemerkt',
       description: 'Die Bewerbung wird in 5 Sekunden entfernt.',
       variant: 'warning',
@@ -337,18 +333,13 @@ const App = () => {
       action: {
         label: 'Undo',
         onClick: () => {
-          const pending = pendingDeleteRef.current;
-          if (!pending || pending.id !== id) return;
-          window.clearTimeout(pending.timeoutId);
-          pendingDeleteRef.current = null;
-          showToast({
-            title: 'Löschen abgebrochen',
-            description: 'Die Bewerbung bleibt unverändert erhalten.',
-            variant: 'info'
-          });
+          if (!pendingDeletes.current.delete(id)) return;
+          window.clearTimeout(timer);
+          showToast({ title: 'Löschen abgebrochen', variant: 'info' });
         }
       }
     });
+    pendingDeletes.current.set(id, { timer, toast });
   };
 
   const handleBackup = async () => {
@@ -384,10 +375,23 @@ const App = () => {
     const file = event.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onerror = () => alert('Backup konnte nicht gelesen werden.');
+    reader.onload = async () => {
       try {
         const parsed = JSON.parse(reader.result as string);
-        importBackup(parsed);
+        if (!isRestorableBackup(parsed)) {
+          alert('Keine gültige Job-Tracker-Sicherung. Die bisherigen Daten bleiben erhalten.');
+          return;
+        }
+        const data = 'version' in parsed ? parsed.data : parsed;
+        if (!window.confirm(
+          `Dieses Backup enthält ${data.applications.length} ${data.applications.length === 1 ? 'Bewerbung' : 'Bewerbungen'} ` +
+          `und ${data.tasks.length} ${data.tasks.length === 1 ? 'Aufgabe' : 'Aufgaben'}. ` +
+          'Alle bisherigen Daten und Einstellungen ersetzen?'
+        )) return;
+        cancelDeletes();
+        setSheet(null);
+        await importBackup(parsed);
         showToast({
           title: 'Backup importiert',
           description: 'Daten und Einstellungen wurden wiederhergestellt.',
@@ -416,7 +420,13 @@ const App = () => {
     const third = window.confirm('Letzte Bestätigung:\n\nAlle lokalen Daten werden jetzt endgültig gelöscht. Fortfahren?');
     if (!third) return;
 
-    await resetAll();
+    cancelDeletes();
+    setSheet(null);
+    try {
+      await resetAll();
+    } catch {
+      return; // Der Store zeigt den Fehler dauerhaft an.
+    }
     showToast({
       title: 'Daten gelöscht',
       description: 'Die App wurde auf den Ausgangszustand zurückgesetzt.',
@@ -425,8 +435,13 @@ const App = () => {
   };
 
   if (!isHydrated) {
-    return <Skeleton />;
+    return storageError ? <p className="card m-6 p-4" role="alert">{storageError}</p> : <Skeleton />;
   }
+
+  const navigateTo = (ref: RefObject<HTMLElement | null>) => {
+    setSheet(null);
+    scrollToRef(ref);
+  };
 
   const renderQuickActions = (placement: 'sidebar' | 'sheet' = 'sheet') => {
     const buttonClass = placement === 'sidebar' ? 'w-full justify-start !px-3 text-left' : 'w-full justify-start';
@@ -434,7 +449,7 @@ const App = () => {
 
     return (
     <div className="grid gap-2">
-      <Button type="button" onClick={() => setIsCreateSheetOpen(true)} variant="primary" className={buttonClass}>
+      <Button type="button" onClick={() => setSheet('create')} variant="primary" className={buttonClass}>
         <Icon name="plus" />
         Neue Bewerbung
       </Button>
@@ -476,7 +491,13 @@ const App = () => {
   };
 
   return (
-    <div className="app-shell min-h-screen px-3 pb-[calc(6.8rem+env(safe-area-inset-bottom))] pt-3 text-text sm:px-5 sm:pt-5 lg:px-4 lg:pb-5">
+    <div inert={isReplacing} className="app-shell min-h-screen px-3 pb-[calc(6.8rem+env(safe-area-inset-bottom))] pt-3 text-text sm:px-5 sm:pt-5 lg:px-4 lg:pb-5">
+      {storageError && (
+        <div role="alert" className="print-hidden sticky top-2 z-[75] mx-auto mb-4 max-w-3xl rounded-lg border border-danger bg-surface p-4 shadow-shell">
+          <p>{storageError}</p>
+          <Button onClick={handleBackup}>Backup sichern</Button>
+        </div>
+      )}
       <div className="print-hidden mx-auto grid max-w-[1580px] gap-4 lg:grid-cols-[232px_minmax(0,1fr)_310px] xl:grid-cols-[248px_minmax(0,1fr)_336px]">
         <aside className="dashboard-sidebar hidden min-h-[calc(100dvh-2rem)] rounded-lg border border-border bg-surface p-3 shadow-shell lg:sticky lg:top-4 lg:flex lg:flex-col lg:self-start">
           <div className="flex items-center gap-3 px-1 py-2">
@@ -490,11 +511,11 @@ const App = () => {
           </div>
 
           <nav className="mt-6 grid gap-1" aria-label="Desktop Navigation">
-            <SidebarButton icon="home" label="Übersicht" onClick={() => scrollToRef(overviewSectionRef)} active />
-            <SidebarButton icon="briefcase" label="Bewerbungen" onClick={() => scrollToRef(listSectionRef)} />
-            <SidebarButton icon="calendar" label="Planer" onClick={() => scrollToRef(plannerSectionRef)} />
-            <SidebarButton icon="bell" label="Follow-ups" onClick={() => scrollToRef(listSectionRef)} />
-            <SidebarButton icon="chart" label="Statistiken" onClick={() => scrollToRef(overviewSectionRef)} />
+            <SidebarButton icon="home" label="Übersicht" onClick={() => navigateTo(overviewSectionRef)} active />
+            <SidebarButton icon="briefcase" label="Bewerbungen" onClick={() => navigateTo(listSectionRef)} />
+            <SidebarButton icon="calendar" label="Planer" onClick={() => navigateTo(plannerSectionRef)} />
+            <SidebarButton icon="bell" label="Follow-ups" onClick={() => navigateTo(listSectionRef)} />
+            <SidebarButton icon="chart" label="Statistiken" onClick={() => navigateTo(overviewSectionRef)} />
           </nav>
 
           <div className="mt-auto space-y-4 pt-6">
@@ -522,9 +543,9 @@ const App = () => {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                className="btn btn-ghost btn-icon lg:hidden"
+                className="btn btn-ghost btn-icon lg:!hidden"
                 aria-label="Mehr öffnen"
-                onClick={() => setIsMoreSheetOpen(true)}
+                onClick={() => setSheet('more')}
               >
                 <Icon name="menu" />
               </button>
@@ -554,7 +575,7 @@ const App = () => {
                 size="icon"
                 className="!min-h-[44px] !w-11"
                 aria-label="Filter öffnen"
-                onClick={() => setIsFilterSheetOpen(true)}
+                onClick={() => setSheet('filter')}
               >
                 <Icon name="filter" />
               </Button>
@@ -562,9 +583,9 @@ const App = () => {
                 type="button"
                 variant="primary"
                 size="icon"
-                className="hidden !min-h-[44px] !w-11 lg:inline-flex"
+                className="!hidden !min-h-[44px] !w-11 lg:!inline-flex"
                 aria-label="Neue Bewerbung"
-                onClick={() => setIsCreateSheetOpen(true)}
+                onClick={() => setSheet('create')}
               >
                 <Icon name="plus" />
               </Button>
@@ -581,23 +602,11 @@ const App = () => {
 
           <section ref={listSectionRef} className="scroll-mt-24 space-y-3">
             <div className="rounded-lg border border-border bg-surface p-3 shadow-soft">
-              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_180px_auto]">
-                <label className="field-label lg:hidden">
+              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_180px_auto] lg:grid-cols-[minmax(0,1fr)_auto]">
+                <label className="field-label lg:!hidden">
                   Suche
                   <Input
                     ref={mobileSearchInputRef}
-                    type="search"
-                    inputMode="search"
-                    autoCapitalize="none"
-                    value={filters.search}
-                    onChange={(event) => updateFilters({ search: event.target.value })}
-                    placeholder="Unternehmen oder Position"
-                  />
-                </label>
-
-                <label className="field-label hidden lg:flex">
-                  Suche
-                  <Input
                     type="search"
                     inputMode="search"
                     autoCapitalize="none"
@@ -622,7 +631,7 @@ const App = () => {
                 </label>
 
                 <div className="flex items-end gap-2">
-                  <Button type="button" variant="secondary" className="w-full md:w-auto" onClick={() => setIsFilterSheetOpen(true)}>
+                  <Button type="button" variant="secondary" className="w-full md:w-auto" onClick={() => setSheet('filter')}>
                     <Icon name="filter" />
                     Filter
                   </Button>
@@ -679,6 +688,7 @@ const App = () => {
 
           <section ref={plannerSectionRef} className="scroll-mt-24">
             <Planner
+              today={today}
               tasks={tasks}
               applications={applications}
               onAddTask={addTask}
@@ -703,10 +713,10 @@ const App = () => {
 
       <input ref={fileInputRef} type="file" accept="application/json" className="hidden" onChange={handleRestore} />
 
-      <BottomSheet open={isCreateSheetOpen} onClose={() => setIsCreateSheetOpen(false)} title="Neue Bewerbung">
+      <BottomSheet open={sheet === 'create'} onClose={() => setSheet(null)} title="Neue Bewerbung">
         <ApplicationForm
           onSubmit={handleCreate}
-          onCancel={() => setIsCreateSheetOpen(false)}
+          onCancel={() => setSheet(null)}
           embedded
           resetAfterSubmit
           submitLabel="Bewerbung speichern"
@@ -714,8 +724,8 @@ const App = () => {
       </BottomSheet>
 
       <BottomSheet
-        open={isFilterSheetOpen}
-        onClose={() => setIsFilterSheetOpen(false)}
+        open={sheet === 'filter'}
+        onClose={() => setSheet(null)}
         title="Filter und Sortierung"
         initialFocusRef={filterStatusRef}
       >
@@ -767,29 +777,29 @@ const App = () => {
             <Button type="button" variant="ghost" onClick={clearFilters}>
               Filter zurücksetzen
             </Button>
-            <Button type="button" variant="primary" onClick={() => setIsFilterSheetOpen(false)}>
+            <Button type="button" variant="primary" onClick={() => setSheet(null)}>
               Anwenden
             </Button>
           </div>
         </div>
       </BottomSheet>
 
-      <BottomSheet open={isMoreSheetOpen} onClose={() => setIsMoreSheetOpen(false)} title="Mehr">
+      <BottomSheet open={sheet === 'more'} onClose={() => setSheet(null)} title="Mehr">
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2">
-            <Button type="button" variant="secondary" onClick={() => scrollToRef(overviewSectionRef)}>
+            <Button type="button" variant="secondary" onClick={() => navigateTo(overviewSectionRef)}>
               <Icon name="home" />
               Übersicht
             </Button>
-            <Button type="button" variant="secondary" onClick={() => scrollToRef(listSectionRef)}>
+            <Button type="button" variant="secondary" onClick={() => navigateTo(listSectionRef)}>
               <Icon name="briefcase" />
               Bewerbungen
             </Button>
-            <Button type="button" variant="secondary" onClick={() => scrollToRef(plannerSectionRef)}>
+            <Button type="button" variant="secondary" onClick={() => navigateTo(plannerSectionRef)}>
               <Icon name="calendar" />
               Planer
             </Button>
-            <Button type="button" variant="secondary" onClick={() => setIsFilterSheetOpen(true)}>
+            <Button type="button" variant="secondary" onClick={() => setSheet('filter')}>
               <Icon name="filter" />
               Filter
             </Button>
@@ -815,9 +825,9 @@ const App = () => {
       <MobileActionBar
         onOverview={() => scrollToRef(overviewSectionRef)}
         onApplications={() => scrollToRef(listSectionRef)}
-        onCreate={() => setIsCreateSheetOpen(true)}
+        onCreate={() => setSheet('create')}
         onPlanner={() => scrollToRef(plannerSectionRef)}
-        onMore={() => setIsMoreSheetOpen(true)}
+        onMore={() => setSheet('more')}
         hasActiveFilters={hasAnyFilterSignals}
       />
 

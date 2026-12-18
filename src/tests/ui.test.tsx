@@ -35,6 +35,17 @@ describe('ApplicationForm', () => {
     expect(followUpInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
+  it('offers a follow-up when editing a draft but respects a manual date', () => {
+    render(<ApplicationForm initial={{ status: 'Entwurf' }} onSubmit={vi.fn()} />);
+    const status = screen.getByLabelText(/^status$/i);
+    const date = screen.getByLabelText(/follow-up-datum/i);
+    fireEvent.change(status, { target: { value: 'Beworben' } });
+    expect(date).not.toHaveValue('');
+    fireEvent.change(date, { target: { value: '2030-05-01' } });
+    fireEvent.change(status, { target: { value: 'Interview' } });
+    expect(date).toHaveValue('2030-05-01');
+  });
+
   it('clears and disables follow-up for terminal statuses', () => {
     render(<ApplicationForm onSubmit={vi.fn()} />);
 

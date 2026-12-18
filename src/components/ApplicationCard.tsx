@@ -71,8 +71,8 @@ export const ApplicationCard = ({
     followUpState === 'overdue' || followUpState === 'today' ? 'Follow-up fällig' : application.status;
   const statusColor = getStatusColor(displayStatus);
   const openTasks = useMemo(() => tasks.filter((task) => !task.done), [tasks]);
-  const primaryTask = openTasks[0] ?? tasks[0];
-  const tasksLabel = taskCount === 1 ? '1 Aufgabe geplant' : `${taskCount} Aufgaben geplant`;
+  const primaryTask = openTasks[0];
+  const tasksLabel = openTasks.length === 1 ? '1 Aufgabe geplant' : `${openTasks.length} Aufgaben geplant`;
   const nextActionLabel = primaryTask?.title ?? getFollowUpLabel(application);
   const applicationDateLabel = formatDateDE(application.createdAt);
 
@@ -155,13 +155,13 @@ export const ApplicationCard = ({
             </span>
             <span className="inline-flex items-center gap-1">
               <Icon name="calendar" className="h-3.5 w-3.5 text-primary" />
-              <span>Beworben am {applicationDateLabel}</span>
+              <span>Erstellt am {applicationDateLabel}</span>
             </span>
             <span className="inline-flex min-w-0 items-center gap-1 text-text">
               <Icon name="bell" className="h-3.5 w-3.5 text-warning" />
               <span className="truncate">{nextActionLabel}</span>
             </span>
-            {taskCount > 0 && <span className="chip !min-h-6 !px-2 !py-0.5 !text-[0.65rem]">{tasksLabel}</span>}
+            {openTasks.length > 0 && <span className="chip !min-h-6 !px-2 !py-0.5 !text-[0.65rem]">{tasksLabel}</span>}
           </div>
         </div>
 
@@ -244,7 +244,7 @@ export const ApplicationCard = ({
 
                   {taskCount > 0 && (
                     <div className="space-y-2">
-                      <p className="text-xs font-semibold uppercase text-muted">{tasksLabel}</p>
+                      <p className="text-xs font-semibold uppercase text-muted">Aufgaben ({taskCount})</p>
                       <div className="space-y-2">
                         {tasks.map((task) => (
                           <div key={task.id} className="rounded-lg border border-border bg-surface-2 px-3 py-3">

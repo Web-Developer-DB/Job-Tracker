@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AppState, JobApplication } from '../types';
 import { ToastProvider } from '../components/ui';
@@ -81,6 +81,7 @@ describe('App', () => {
     mockUseAppStore.mockReset();
     mockPrint.mockReset();
     Element.prototype.scrollIntoView = vi.fn();
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -197,6 +198,68 @@ describe('App', () => {
     });
   });
 
+  it('opens only one sheet from More and unlocks scrolling on close', () => {
+    mockUseAppStore.mockReturnValue(createStoreSlice());
+    renderApp();
+    for (const name of ['Filter', 'Neue Bewerbung']) {
+      fireEvent.click(screen.getByRole('button', { name: 'Mehr öffnen' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name }));
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveAccessibleName(new RegExp(name));
+      expect(dialog.parentElement).toHaveClass('print-hidden');
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(document.body.style.overflow).toBe('');
+    }
+  });
+
+  it('requires confirmation and cancels pending deletes when restoring a backup', async () => {
+    const store = createStoreSlice();
+    store.applications = [createApplication()];
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mockUseAppStore.mockReturnValue(store);
+    const { container } = renderApp();
+    fireEvent.click(screen.getByRole('button', { name: 'Details anzeigen' }));
+    const remove = screen.getByRole('button', { name: 'Löschen' });
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+    expect(screen.getAllByText('Undo')).toHaveLength(1);
+    const file = new File([JSON.stringify({ ...createAppState(), applications: store.applications })], 'backup.json');
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } });
+    expect(await screen.findByText('Backup importiert')).toBeInTheDocument();
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('1 Bewerbung'));
+    expect(store.importBackup).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Undo')).not.toBeInTheDocument();
+    expect(store.deleteApplication).not.toHaveBeenCalled();
+  });
+
+  it('refreshes follow-ups at local midnight without editing any data', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 20, 23, 59, 59));
+      const store = createStoreSlice();
+      store.applications = [createApplication({ followUpDate: '2026-12-21' })];
+      mockUseAppStore.mockReturnValue(store);
+      renderApp();
+      const card = screen.getByText('Follow-ups heute').closest('.metric-card')!;
+      expect(card).toHaveTextContent('0 offen');
+      act(() => vi.advanceTimersByTime(1100));
+      expect(card).toHaveTextContent('1 offen');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows all six status categories and includes drafts in the chart', () => {
+    const store = createStoreSlice();
+    store.applications = [createApplication()];
+    mockUseAppStore.mockReturnValue(store);
+    renderApp();
+    const insights = within(screen.getByRole('complementary', { name: 'Insights' }));
+    expect(insights.getByText('Entwurf')).toBeInTheDocument();
+    expect(insights.getByText('Zurückgezogen')).toBeInTheDocument();
+    expect(insights.getByRole('img', { name: 'Statusverteilung als Diagramm' }).style.background).toMatch(/0deg 360deg/);
+  });
+
   it('uses the file picker for backup export when supported', async () => {
     const user = userEvent.setup();
     const store = createStoreSlice();
@@ -227,6 +290,7 @@ describe('App', () => {
     mockUseAppStore.mockReturnValue(store);
 
     (window as Window & { showSaveFilePicker?: unknown }).showSaveFilePicker = undefined;
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     URL.createObjectURL = vi.fn(() => 'blob:backup-url');
     URL.revokeObjectURL = vi.fn();
 

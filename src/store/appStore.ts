@@ -16,12 +16,14 @@ import {
   updateApplication,
   updateTask
 } from '../services/logic';
-import { storage, type StorageDriver } from '../services/storage';
+import { storage, StorageConflict, type StorageDriver } from '../services/storage';
 import { applyTheme, resolveInitialTheme } from '../services/theme';
 
 // Zustand-Slice: alle Daten + Aktionen der App.
 export interface AppStoreState extends AppState {
   isHydrated: boolean;
+  isReplacing: boolean;
+  storageError: string | null;
   hydrate: () => Promise<void>;
   flushSave: () => Promise<void>;
   addApplication: (data: Partial<JobApplication>) => void;
@@ -35,7 +37,7 @@ export interface AppStoreState extends AppState {
   setTheme: (theme: ThemeMode) => void;
   setWeeklyGoal: (goal: number) => void;
   exportBackup: () => BackupFile;
-  importBackup: (backup: BackupFile | AppState | unknown) => void;
+  importBackup: (backup: unknown) => Promise<void>;
   resetAll: () => Promise<void>;
 }
 
@@ -54,165 +56,121 @@ const createState = (driver: StorageDriver = storage): StateCreator<AppStoreStat
     saveTimeout = undefined;
   };
 
-  // Speichern mit kleinem Debounce, damit nicht bei jedem Klick geschrieben wird.
-  const scheduleSave = (state: AppStoreState) => {
-    clearScheduledSave();
-    const payload = pickAppState(state);
-    saveTimeout = setTimeout(() => {
-      driver.save(payload).catch((err) => console.warn('Auto-save failed.', err));
-    }, 250);
+  let dirty = false;
+  let pending: Promise<void> = Promise.resolve();
+  let loading: Promise<void> | undefined;
+
+  // Änderungen in Reihenfolge schreiben. Ein Fehler darf die Warteschlange
+  // nicht sperren, muss aber im Tab bis zum nächsten Erfolg sichtbar bleiben.
+  const enqueue = (operation: () => Promise<void>) => {
+    const result = pending.then(operation);
+    pending = result.catch(() => undefined);
+    return result;
   };
 
-  const persistNow = (state: AppStoreState) => {
-    clearScheduledSave();
-    driver.save(pickAppState(state)).catch((err) => console.warn('Auto-save failed.', err));
-  };
+  return (set, get): AppStoreState => {
+    const report = (error: unknown) => {
+      set({ storageError: error instanceof StorageConflict
+        ? 'Ein anderer Tab hat die Daten geändert. Lokale Änderungen sind ungespeichert. Sichere sie vor dem Neuladen als Backup.'
+        : 'Speichervorgang fehlgeschlagen. Sichere deine Daten als Backup und prüfe den verfügbaren Speicher.' });
+    };
 
-  return (set, get): AppStoreState => ({
-    ...defaultState,
-    isHydrated: false,
-    flushSave: async () => {
+    const flushSave = async () => {
       clearScheduledSave();
-      await driver.save(pickAppState(get()));
-    },
-    // Initiales Laden aus dem Storage (wird einmal beim Start aufgerufen).
-    hydrate: async () => {
-      const stored = await driver.load();
-      const storedState = stored ? restoreBackup({ version: '1.0', createdAt: new Date().toISOString(), data: stored }) : defaultState;
-      const theme = resolveInitialTheme(storedState.settings.theme);
-      applyTheme(theme);
-      set(() => ({
-        ...storedState,
-        settings: { ...storedState.settings, theme },
-        isHydrated: true
-      }));
-    },
-    // Bewerbung hinzufügen.
-    addApplication: (data) => {
-      set((state) => {
-        const created = createApplication(data);
-        const applications = addApplication(state.applications, created);
-        const next = { ...state, applications };
-        scheduleSave(next as AppStoreState);
-        return next;
+      if (!dirty || get().isReplacing) return pending;
+      dirty = false;
+      const snapshot = pickAppState(get());
+      await enqueue(async () => {
+        try {
+          await driver.save(snapshot);
+          set({ storageError: null });
+        } catch (error) {
+          dirty = true;
+          report(error);
+          throw error;
+        }
       });
-    },
-    // Bewerbung aktualisieren.
-    updateApplication: (id, patch) => {
-      set((state) => {
-        const applications = updateApplication(state.applications, id, patch);
-        const next = { ...state, applications };
-        scheduleSave(next as AppStoreState);
-        return next;
-      });
-    },
-    // Bewerbung löschen (inkl. Aufgaben).
-    deleteApplication: (id) => {
-      set((state) => {
-        const applications = deleteApplication(state.applications, id);
-        const tasks = state.tasks.filter((task) => task.applicationId !== id);
-        const next = { ...state, applications, tasks };
-        scheduleSave(next as AppStoreState);
-        return next;
-      });
-    },
-    // Status wechseln.
-    changeStatus: (id, status) => {
-      set((state) => {
-        const applications = changeStatus(state.applications, id, status);
-        const next = { ...state, applications };
-        scheduleSave(next as AppStoreState);
-        return next;
-      });
-    },
-    // Aufgabe hinzufügen.
-    addTask: (data) => {
-      set((state) => {
-        const created = createTask(data);
-        const tasks = addTask(state.tasks, created);
-        const next = { ...state, tasks };
-        scheduleSave(next as AppStoreState);
-        return next;
-      });
-    },
-    // Aufgabe aktualisieren.
-    updateTask: (id, patch) => {
-      set((state) => {
-        const tasks = updateTask(state.tasks, id, patch);
-        const next = { ...state, tasks };
-        scheduleSave(next as AppStoreState);
-        return next;
-      });
-    },
-    // Aufgabe löschen.
-    deleteTask: (id) => {
-      set((state) => {
-        const tasks = deleteTask(state.tasks, id);
-        const next = { ...state, tasks };
-        scheduleSave(next as AppStoreState);
-        return next;
-      });
-    },
-    // Filter/Sortierung aktualisieren.
-    setFilters: (filters) => {
-      set((state) => {
-        const settings = {
-          ...state.settings,
-          sort: filters.sort,
-          filterStatus: filters.status,
-          filterRange: filters.range,
-          search: filters.search
-        };
-        const next = { ...state, settings };
-        scheduleSave(next as AppStoreState);
-        return next;
-      });
-    },
-    // Theme umschalten und speichern.
-    setTheme: (theme) => {
-      applyTheme(theme);
-      set((state) => {
-        const settings = { ...state.settings, theme };
-        const next = { ...state, settings };
-        persistNow(next as AppStoreState);
-        return next;
-      });
-    },
-    // Wochenziel aktualisieren und speichern.
-    setWeeklyGoal: (goal) => {
-      set((state) => {
-        const settings = { ...state.settings, weeklyGoal: clampWeeklyGoal(goal) };
-        const next = { ...state, settings };
-        persistNow(next as AppStoreState);
-        return next;
-      });
-    },
-    // Backup erstellen.
-    exportBackup: () => buildBackup(pickAppState(get())),
-    // Backup importieren.
-    importBackup: (backup) => {
-      if (!isRestorableBackup(backup)) {
-        throw new Error('Invalid backup file.');
+    };
+
+    const change = (patch: Partial<AppState>, immediate = false) => {
+      clearScheduledSave();
+      dirty = true;
+      set(patch);
+      const save = () => void flushSave().catch(() => undefined);
+      if (immediate) save();
+      else saveTimeout = setTimeout(save, 250);
+    };
+
+    const replace = async (data: AppState | null) => {
+      if (get().isReplacing) throw new Error('Daten werden bereits ersetzt.');
+      set({ isReplacing: true });
+      clearScheduledSave();
+      try {
+        await enqueue(() => data ? driver.save(data) : driver.clear());
+        dirty = false;
+        const next = data ?? defaultState;
+        applyTheme(next.settings.theme);
+        set({ ...next, isHydrated: true, storageError: null });
+      } catch (error) {
+        report(error);
+        throw error;
+      } finally {
+        set({ isReplacing: false });
       }
-      const restored = restoreBackup(backup);
-      set(() => ({
-        ...restored,
-        isHydrated: true
-      }));
-      applyTheme(restored.settings.theme);
-      persistNow(get());
-    },
-    // Alles löschen und auf Standard zurücksetzen.
-    resetAll: async () => {
-      clearScheduledSave();
-      set(() => ({
-        ...defaultState,
-        isHydrated: true
-      }));
-      applyTheme(defaultState.settings.theme);
-      await driver.clear();
-    }
-  });
+    };
+
+    const load = async () => {
+      try {
+        const stored = await driver.load();
+        if (stored && !isRestorableBackup(stored)) throw new Error('Ungültiger Datenbestand');
+        const restored = stored ? restoreBackup(stored) : defaultState;
+        const theme = resolveInitialTheme(restored.settings.theme);
+        applyTheme(theme);
+        set({ ...restored, settings: { ...restored.settings, theme }, isHydrated: true, storageError: null });
+      } catch {
+        set({ storageError: 'Lokale Daten konnten nicht geladen werden. Bitte prüfe den Browser-Speicher und lade die Seite neu.' });
+      }
+    };
+
+    return {
+      ...defaultState,
+      isHydrated: false,
+      isReplacing: false,
+      storageError: null,
+      flushSave,
+      hydrate: () => loading ??= load(),
+      addApplication: (data) => change({ applications: addApplication(get().applications, createApplication(data)) }),
+      updateApplication: (id, patch) => change({ applications: updateApplication(get().applications, id, patch) }),
+      deleteApplication: (id) => change({
+        applications: deleteApplication(get().applications, id),
+        tasks: get().tasks.filter((task) => task.applicationId !== id)
+      }),
+      changeStatus: (id, status) => change({ applications: changeStatus(get().applications, id, status) }),
+      addTask: (data) => change({ tasks: addTask(get().tasks, createTask(data)) }),
+      updateTask: (id, patch) => change({ tasks: updateTask(get().tasks, id, patch) }),
+      deleteTask: (id) => change({ tasks: deleteTask(get().tasks, id) }),
+      setFilters: ({ sort, status, range, search }) => change({
+        settings: { ...get().settings, sort, filterStatus: status, filterRange: range, search }
+      }),
+      setTheme: (theme) => {
+        applyTheme(theme);
+        change({ settings: { ...get().settings, theme } }, true);
+      },
+      setWeeklyGoal: (goal) => change({
+        settings: { ...get().settings, weeklyGoal: clampWeeklyGoal(goal) }
+      }, true),
+      // Backup erstellen.
+      exportBackup: () => buildBackup(pickAppState(get())),
+      // Backup importieren.
+      importBackup: (backup) => {
+        if (!isRestorableBackup(backup)) {
+          throw new Error('Invalid backup file.');
+        }
+        return replace(restoreBackup(backup));
+      },
+      resetAll: () => replace(null)
+    };
+  };
 };
 
 // Für Tests: Store-Factory mit eigenem Storage.

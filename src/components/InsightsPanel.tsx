@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatDateDE } from '../services/export';
 import { parseDateValue } from '../services/date';
-import type { ApplicationStatus, DashboardStats, JobApplication, Task } from '../types';
+import { STATUS_ORDER } from '../services/logic';
+import type { DashboardStats, JobApplication, Task } from '../types';
 import { Badge, Icon, Input } from './ui';
 import { getStatusColor, hexToRgba } from './StatusBadge';
 
@@ -12,8 +13,6 @@ interface InsightsPanelProps {
   applications: JobApplication[];
   onWeeklyGoalChange: (goal: number) => void;
 }
-
-const DISTRIBUTION_STATUSES: ApplicationStatus[] = ['Beworben', 'Interview', 'Angebot', 'Abgelehnt'];
 
 export const InsightsPanel = ({ stats, weeklyGoal, tasks, applications, onWeeklyGoalChange }: InsightsPanelProps) => {
   const safeWeeklyGoal = Math.min(30, Math.max(1, Math.round(weeklyGoal || 1)));
@@ -29,7 +28,7 @@ export const InsightsPanel = ({ stats, weeklyGoal, tasks, applications, onWeekly
     return applications.reduce<Record<string, JobApplication>>((acc, application) => {
       acc[application.id] = application;
       return acc;
-    }, {});
+    }, Object.create(null));
   }, [applications]);
 
   const nextActions = useMemo(() => {
@@ -149,7 +148,7 @@ export const InsightsPanel = ({ stats, weeklyGoal, tasks, applications, onWeekly
             role="img"
           />
           <div className="space-y-2">
-            {DISTRIBUTION_STATUSES.map((status) => {
+            {STATUS_ORDER.map((status) => {
               const count = stats.byStatus[status] ?? 0;
               const color = getStatusColor(status);
               return (
@@ -231,7 +230,7 @@ const buildDistributionGradient = (stats: DashboardStats) => {
   }
 
   let cursor = 0;
-  const stops = DISTRIBUTION_STATUSES.map((status) => {
+  const stops = STATUS_ORDER.map((status) => {
     const count = stats.byStatus[status] ?? 0;
     const start = cursor;
     const end = cursor + (count / stats.total) * 360;

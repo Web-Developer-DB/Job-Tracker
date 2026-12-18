@@ -98,7 +98,7 @@ export const ApplicationForm = ({
       setFollowUpDate('');
       return;
     }
-    if (initial || followUpDate) return;
+    if (followUpDate) return;
     const suggestedDate = calculateFollowUpDate(nextStatus);
     if (suggestedDate) {
       setFollowUpDate(suggestedDate);

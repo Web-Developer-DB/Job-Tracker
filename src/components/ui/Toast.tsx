@@ -93,7 +93,7 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed inset-x-3 bottom-[calc(5.7rem+env(safe-area-inset-bottom))] z-[80] space-y-2 md:inset-x-auto md:bottom-4 md:right-4 md:w-full md:max-w-sm">
+      <div className="print-hidden pointer-events-none fixed inset-x-3 bottom-[calc(5.7rem+env(safe-area-inset-bottom))] z-[80] space-y-2 md:inset-x-auto md:bottom-4 md:right-4 md:w-full md:max-w-sm">
         {toasts.map((toast) => (
           <section
             key={toast.id}

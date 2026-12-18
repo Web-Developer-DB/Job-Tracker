@@ -1,10 +1,12 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import type { JobApplication, Task } from '../types';
 import { formatDateDE } from '../services/export';
-import { parseDateValue } from '../services/date';
+import { getStartOfWeek } from '../services/logic';
+import { parseDateValue, stripTime } from '../services/date';
 import { Button, Input, Select } from './ui';
 
 interface PlannerProps {
+  today?: Date;
   tasks: Task[];
   applications: JobApplication[];
   onAddTask: (data: Partial<Task>) => void;
@@ -13,13 +15,14 @@ interface PlannerProps {
 }
 
 // Filteransicht für Aufgaben.
-type ViewMode = 'today' | 'week' | 'overdue';
+type ViewMode = 'today' | 'week' | 'overdue' | 'all';
 
 // Labels für die UI.
 const viewLabels: Record<ViewMode, string> = {
   today: 'Heute',
   week: 'Diese Woche',
-  overdue: 'Überfällig'
+  overdue: 'Überfällig',
+  all: 'Alle Aufgaben'
 };
 
 // Labels für Task-Typen.
@@ -30,8 +33,9 @@ const typeLabels: Record<Task['type'], string> = {
 };
 
 // Planer-Komponente für Aufgaben/Termine je Bewerbung.
-export const Planner = ({ tasks, applications, onAddTask, onUpdateTask, onDeleteTask }: PlannerProps) => {
+export const Planner = ({ today = stripTime(new Date()), tasks, applications, onAddTask, onUpdateTask, onDeleteTask }: PlannerProps) => {
   // Lokaler State für Filter, Eingabefelder und Auswahl.
+  const [editing, setEditing] = useState<Task | null>(null);
   const [view, setView] = useState<ViewMode>('today');
   const [title, setTitle] = useState('');
   const [applicationId, setApplicationId] = useState('');
@@ -43,33 +47,23 @@ export const Planner = ({ tasks, applications, onAddTask, onUpdateTask, onDelete
     return applications.reduce<Record<string, string>>((acc, application) => {
       acc[application.id] = `${application.company || 'Unbenannt'}${application.position ? ` · ${application.position}` : ''}`;
       return acc;
-    }, {});
+    }, Object.create(null));
   }, [applications]);
 
   // Filtert Aufgaben je nach gewählter Ansicht.
   const filtered = useMemo(() => {
-    const today = new Date();
-    const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const endOfWeek = new Date(startOfToday);
-    endOfWeek.setDate(startOfToday.getDate() + 7);
-
+    if (view === 'all') return tasks;
+    const startOfWeek = getStartOfWeek(today);
+    const nextWeek = new Date(startOfWeek);
+    nextWeek.setDate(startOfWeek.getDate() + 7);
     return tasks.filter((task) => {
-      // Wenn kein Fälligkeitsdatum gesetzt ist, nur in „Diese Woche“ zeigen.
-      if (!task.dueDate) return view === 'week';
       const due = parseDateValue(task.dueDate);
       if (!due) return false;
-      if (view === 'today') {
-        return due.toDateString() === startOfToday.toDateString();
-      }
-      if (view === 'week') {
-        return due >= startOfToday && due <= endOfWeek;
-      }
-      if (view === 'overdue') {
-        return due < startOfToday && !task.done;
-      }
-      return true;
+      if (view === 'today') return stripTime(due).getTime() === today.getTime();
+      if (view === 'week') return due >= startOfWeek && due < nextWeek;
+      return due < today && !task.done;
     });
-  }, [tasks, view]);
+  }, [tasks, view, today]);
 
   // Neue Aufgabe abspeichern und Formular zurücksetzen.
   const handleSubmit = (event: FormEvent) => {
@@ -83,6 +77,7 @@ export const Planner = ({ tasks, applications, onAddTask, onUpdateTask, onDelete
       dueDate: dueDate || undefined,
       type
     });
+    setView('all');
     setTitle('');
     setDueDate('');
     setApplicationId('');
@@ -91,21 +86,25 @@ export const Planner = ({ tasks, applications, onAddTask, onUpdateTask, onDelete
 
   return (
     <section className="card space-y-4 p-6">
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-xl">Planer</h2>
           <p className="text-sm text-muted">Halte Follow-ups, To-dos und Interviewtermine im Flow.</p>
         </div>
 
-        <div className="grid w-full grid-cols-3 gap-1 rounded-2xl border border-border bg-surface-2 p-1 sm:w-auto sm:auto-cols-max sm:grid-flow-col sm:gap-2 sm:rounded-full">
+        <div className="grid w-full grid-cols-2 gap-1 rounded-2xl border border-border bg-surface-2 p-1 sm:w-auto sm:grid-cols-4">
           {(Object.keys(viewLabels) as ViewMode[]).map((mode) => (
             <Button
               key={mode}
+              aria-pressed={view === mode}
               className="w-full !min-h-9 !px-2.5 !py-2 !text-[0.78rem] sm:w-auto sm:!px-3 sm:!py-1"
               variant={view === mode ? 'primary' : 'ghost'}
               size="sm"
               type="button"
-              onClick={() => setView(mode)}
+              onClick={() => {
+                setEditing(null);
+                setView(mode);
+              }}
             >
               {viewLabels[mode]}
             </Button>
@@ -163,9 +162,27 @@ export const Planner = ({ tasks, applications, onAddTask, onUpdateTask, onDelete
         {filtered.length === 0 ? (
           <p className="card-soft p-4 text-sm text-muted">Keine Aufgaben in dieser Ansicht. Plane den nächsten kleinen Schritt.</p>
         ) : (
-          filtered.map((task) => (
+          filtered.map((task) => editing === task ? (
+            <form
+              key={task.id}
+              className="card-soft flex flex-wrap items-center gap-2 p-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                const title = String(data.get('title')).trim();
+                if (!title) return;
+                onUpdateTask(task.id, { title, dueDate: String(data.get('date')) || undefined });
+                setEditing(null);
+              }}
+            >
+              <Input aria-label="Aufgabentitel" name="title" defaultValue={task.title} required />
+              <Input aria-label="Fälligkeitsdatum" name="date" type="date" defaultValue={task.dueDate} />
+              <Button type="submit" variant="primary">Speichern</Button>
+              <Button onClick={() => setEditing(null)}>Abbrechen</Button>
+            </form>
+          ) : (
             <div key={task.id} className="card-soft flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-              <label className="flex min-w-0 flex-1 items-start gap-3">
+              <label className="flex min-w-0 basis-full items-start gap-3 sm:flex-1">
                 <input
                   type="checkbox"
                   checked={task.done}
@@ -180,6 +197,9 @@ export const Planner = ({ tasks, applications, onAddTask, onUpdateTask, onDelete
                   </p>
                 </div>
               </label>
+              <Button variant="ghost" aria-label={`Aufgabe bearbeiten: ${task.title}`} onClick={() => setEditing(task)}>
+                Bearbeiten
+              </Button>
               <Button
                 type="button"
                 variant="destructive"

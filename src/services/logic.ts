@@ -13,7 +13,7 @@ import type {
 import { normalizeDateOnly, parseDateValue, stripTime, toDateOnly } from './date';
 
 // Feste Reihenfolge für Status-Sortierung.
-const STATUS_ORDER: ApplicationStatus[] = [
+export const STATUS_ORDER: ApplicationStatus[] = [
   'Entwurf',
   'Beworben',
   'Interview',
@@ -83,6 +83,12 @@ export const updateApplication = (
 
     if (!statusChanged) return nextApplication;
 
+    // Ein explizit geleertes Datum respektieren, fehlende Vorschläge ergänzen.
+    if (!nextApplication.followUpDate && !('followUpDate' in patch)) {
+      const suggestion = calculateFollowUpDate(nextApplication.status, now);
+      if (suggestion) nextApplication.followUpDate = suggestion;
+    }
+
     return {
       ...nextApplication,
       history: [
@@ -106,20 +112,7 @@ export const changeStatus = (
   status: ApplicationStatus,
   now: Date = new Date()
 ): JobApplication[] =>
-  applications.map((application) => {
-    if (application.id !== id) return application;
-    const history = application.history ? [...application.history] : [];
-    history.push({ status, date: now.toISOString() });
-    const calculatedFollowUp = calculateFollowUpDate(status, now) ?? undefined;
-    const followUpDate = isTerminalStatus(status) ? undefined : application.followUpDate ?? calculatedFollowUp;
-    return {
-      ...application,
-      status,
-      followUpDate,
-      history,
-      updatedAt: now.toISOString()
-    };
-  });
+  updateApplication(applications, id, { status }, now);
 
 // Automatisches Follow-up-Datum je Status berechnen.
 export const calculateFollowUpDate = (status: ApplicationStatus, baseDate: Date = new Date()): string | null => {
@@ -283,46 +276,39 @@ export const buildBackup = (state: AppState, now: Date = new Date()): BackupFile
 
 type RestorableBackup = BackupFile | AppState;
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
 export const isRestorableBackup = (value: unknown): value is RestorableBackup => {
-  const source = getRecord(value);
-  if (source.version === '1.0') return isStatePayload(source.data);
-  return isStatePayload(value);
+  if (!isObject(value)) return false;
+  const wrapped = 'version' in value;
+  if (wrapped && (value.version !== '1.0' || typeof value.createdAt !== 'string' || !parseDateValue(value.createdAt))) {
+    return false;
+  }
+
+  const data = wrapped ? value.data : value;
+  if (!isObject(data) || !isObject(data.settings)) return false;
+  return Array.isArray(data.applications) && data.applications.every((app) =>
+    isObject(app) && typeof app.id === 'string' && app.id.trim() && isApplicationStatus(app.status)
+  ) && Array.isArray(data.tasks) && data.tasks.every((task) =>
+    isObject(task) && typeof task.id === 'string' && task.id.trim() && typeof task.title === 'string'
+  );
 };
 
 // Backup prüfen und auf gültigen Zustand zurückführen.
 export const restoreBackup = (backup: unknown): AppState => {
-  const payload = getBackupPayload(backup);
-  if (!payload) {
-    return cloneDefaultState();
-  }
-
+  if (!isRestorableBackup(backup)) return cloneDefaultState();
+  const payload = 'version' in backup ? backup.data : backup;
   const fallbackTimestamp = new Date().toISOString();
-  const applications = Array.isArray(payload.applications)
-    ? normalizeApplications(payload.applications, fallbackTimestamp)
-    : [];
+  const applications = normalizeApplications(payload.applications, fallbackTimestamp);
   const applicationIds = new Set(applications.map((application) => application.id));
-  const tasks = Array.isArray(payload.tasks)
-    ? normalizeTasks(payload.tasks, applicationIds, fallbackTimestamp)
-    : [];
+  const tasks = normalizeTasks(payload.tasks, applicationIds, fallbackTimestamp);
 
   return {
     applications,
     tasks,
     settings: normalizeSettings(payload.settings)
   };
-};
-
-const getBackupPayload = (value: unknown): Record<string, unknown> | null => {
-  const source = getRecord(value);
-  if (source.version === '1.0' && isStatePayload(source.data)) {
-    return getRecord(source.data);
-  }
-  return isStatePayload(value) ? source : null;
-};
-
-const isStatePayload = (value: unknown): boolean => {
-  const source = getRecord(value);
-  return Array.isArray(source.applications) || Array.isArray(source.tasks) || source.settings !== undefined;
 };
 
 const cloneDefaultState = (): AppState => ({
@@ -550,7 +536,7 @@ const subtractDays = (date: Date, days: number): Date => {
 };
 
 // Start der Woche (Montag) berechnen.
-const getStartOfWeek = (date: Date): Date => {
+export const getStartOfWeek = (date: Date): Date => {
   const day = date.getDay();
   const diff = (day === 0 ? -6 : 1) - day;
   const start = new Date(date);

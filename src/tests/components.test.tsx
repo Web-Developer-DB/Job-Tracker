@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ApplicationCard } from '../components/ApplicationCard';
 import { Dashboard } from '../components/Dashboard';
+import { createTask } from '../services/logic';
 import { Planner } from '../components/Planner';
 import type { DashboardStats, JobApplication, Task } from '../types';
 
@@ -227,6 +228,9 @@ describe('ApplicationCard interactions', () => {
       />
     );
 
+    expect(screen.queryByText('Interview vorbereitet')).not.toBeInTheDocument();
+    expect(screen.queryByText(/aufgabe geplant/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/erstellt am/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /details anzeigen/i }));
     fireEvent.click(screen.getByRole('button', { name: /aufgabe löschen/i }));
     expect(handleTaskDelete).toHaveBeenCalledWith('task-1');
@@ -262,6 +266,29 @@ describe('Planner interactions', () => {
       type: 'task',
       dueDate: undefined
     });
+  });
+
+  it('uses Monday to Sunday and exposes future, undated and completed tasks under All', () => {
+    const tasks = [
+      createTask({ title: 'Montag', dueDate: '2026-12-14' }),
+      createTask({ title: 'Sonntag', dueDate: '2026-12-20' }),
+      createTask({ title: 'Nächste Woche', dueDate: '2026-12-21' }),
+      createTask({ title: 'Später', dueDate: '2027-01-28' }),
+      createTask({ title: 'Erledigt', done: true })
+    ];
+    const update = vi.fn();
+    render(<Planner today={new Date(2026, 11, 20)} tasks={tasks} applications={[]}
+      onAddTask={vi.fn()} onUpdateTask={update} onDeleteTask={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Diese Woche' }));
+    expect(screen.getByText('Montag')).toBeInTheDocument();
+    expect(screen.getByText('Sonntag')).toBeInTheDocument();
+    expect(screen.queryByText('Nächste Woche')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Alle Aufgaben' }));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(tasks.length);
+    fireEvent.click(screen.getByRole('button', { name: 'Aufgabe bearbeiten: Später' }));
+    fireEvent.change(screen.getByLabelText('Fälligkeitsdatum'), { target: { value: '2027-01-30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    expect(update).toHaveBeenCalledWith(tasks[3].id, { title: 'Später', dueDate: '2027-01-30' });
   });
 
   it('shows overdue tasks and triggers update/delete actions', () => {

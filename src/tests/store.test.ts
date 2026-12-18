@@ -128,3 +128,46 @@ describe('app store', () => {
     expect(saveMock).not.toHaveBeenCalled();
   });
 });
+
+describe('safe persistence', () => {
+  it('does not write clean or unhydrated state on page hide', async () => {
+    const driver = { load: async () => baseState, save: vi.fn(), clear: vi.fn() };
+    const store = createAppStore(driver).getState();
+    await store.flushSave();
+    await store.hydrate();
+    await store.flushSave();
+    expect(driver.save).not.toHaveBeenCalled();
+  });
+
+  it('keeps unsaved changes exportable and reports a failed save until retry', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
+    const store = createAppStore({ load: async () => baseState, save, clear: vi.fn() });
+    store.getState().addApplication({ company: 'Retry' });
+    await expect(store.getState().flushSave()).rejects.toThrow();
+    expect(store.getState().storageError).toBeTruthy();
+    expect(store.getState().exportBackup().data.applications[0].company).toBe('Retry');
+    await store.getState().flushSave();
+    expect(store.getState().storageError).toBeNull();
+  });
+
+  it('keeps the previous data when a reset or import cannot be persisted', async () => {
+    const fail = async () => { throw new Error('offline'); };
+    const store = createAppStore({ load: async () => baseState, save: fail, clear: fail });
+    store.getState().addApplication({ company: 'Keep' });
+    await expect(store.getState().importBackup(baseState)).rejects.toThrow();
+    expect(store.getState().applications[0].company).toBe('Keep');
+    await expect(store.getState().resetAll()).rejects.toThrow();
+    expect(store.getState().applications[0].company).toBe('Keep');
+  });
+
+  it('does not flush the old data while an import is pending', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const store = createAppStore({ load: async () => baseState, save, clear: vi.fn() });
+    store.getState().addApplication({ company: 'Old' });
+    const imported = store.getState().importBackup(baseState);
+    await store.getState().flushSave();
+    await imported;
+    expect(save).toHaveBeenCalledExactlyOnceWith(baseState);
+    expect(store.getState().applications).toHaveLength(0);
+  });
+});

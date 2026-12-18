@@ -64,6 +64,9 @@ describe('application CRUD', () => {
     const app = createApplication({ company: 'Nova', status: 'Beworben' }, baseDate);
     const updated = updateApplication([app], app.id, { status: 'Interview' }, baseDate);
     expect(updated[0].history).toEqual([{ status: 'Interview', date: baseDate.toISOString() }]);
+    expect(updated[0].followUpDate).toBe('2025-01-04');
+    const cleared = updateApplication([app], app.id, { status: 'Interview', followUpDate: undefined }, baseDate);
+    expect(cleared[0].followUpDate).toBeUndefined();
   });
 });
 
@@ -253,6 +256,11 @@ describe('backup and restore', () => {
   it('does not treat arbitrary JSON as a restorable backup', () => {
     expect(isRestorableBackup({ version: '1.0', data: {} })).toBe(false);
     expect(isRestorableBackup({ hello: 'world' })).toBe(false);
+    expect(isRestorableBackup({ settings: null })).toBe(false);
+    expect(isRestorableBackup({ settings: {}, tasks: [] })).toBe(false);
+    expect(isRestorableBackup({ ...defaultState, applications: [null] })).toBe(false);
+    expect(isRestorableBackup({ ...defaultState, version: '2.0' })).toBe(false);
+    expect(isRestorableBackup(buildBackup(defaultState))).toBe(true);
   });
 
   it('normalizes restored data before it reaches the app', () => {
